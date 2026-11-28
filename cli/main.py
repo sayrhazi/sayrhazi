@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-COMMANDS = ("install", "check", "tunda", "update", "remove", "info", "server")
+COMMANDS = ("install", "check", "tunda", "update", "remove", "info", "server", "upgrade")
 
 
 def _version() -> str:
@@ -86,6 +86,15 @@ def main() -> int:
         command = args.command
         project = args.path or args.project or "."
 
+    # Annonce non bloquante d'une nouvelle version npm (cache machine, 24h).
+    if command != "upgrade":
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
+            from version_check import maybe_announce  # noqa: E402
+            maybe_announce(Path(__file__).resolve().parent.parent)
+        except Exception:
+            pass
+
     here = Path(__file__).resolve().parent
     target = here / "commands" / (command + ".py")
     cmd = [sys.executable, str(target)]
@@ -96,8 +105,11 @@ def main() -> int:
         if root is not None:
             cmd += ["--root", root]
     else:
-        cmd += ["--project", project]
+        if command != "upgrade":
+            cmd += ["--project", project]
         if command == "remove" and args.yes:
+            cmd += ["--yes"]
+        if command == "upgrade" and args.yes:
             cmd += ["--yes"]
     code = _run_subprocess(cmd)
     if bare and code == 0:

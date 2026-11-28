@@ -54,34 +54,23 @@ if (-not (Test-Path -LiteralPath $workflow)) {
     Copy-Item (Join-Path $adapterRoot 'templates/workflow.yaml') $workflow
 }
 
-# Moteur + briques partagées + serveur unifié (cohérent avec engine/updater.py).
-foreach ($script in @('watch-work.py', 'services.py', 'sayrhazi-modules.py', 'sayrhazi-serveur.py')) {
-    $src = Join-Path $adapterRoot "scripts/$script"
-    if (Test-Path -LiteralPath $src) {
-        Copy-Item $src (Join-Path $opencode $script) -Force
-    }
-}
+# Le runtime (watcher, serveur, dashboard statique) vit dans le noyau installe
+# et n'est plus copie dans le projet : `sayrhazi server` le lance depuis le
+# noyau avec le projet cible.
 
-# Fichiers statiques du dashboard web (HTML, CSS, JS).
-$staticSource = Join-Path $adapterRoot 'scripts/static'
-$staticTarget = Join-Path $opencode 'static'
-if (Test-Path -LiteralPath $staticSource) {
-    New-Item -ItemType Directory -Path $staticTarget -Force | Out-Null
-    Copy-Item (Join-Path $staticSource '*') $staticTarget -Recurse -Force
-}
-
-# Registre des fenêtres de contexte (dashboard uniquement, surchargeable).
-# Jamais écrasé : un projet qui a sa propre table de modèles la garde.
+# Registre des fenetres de contexte (dashboard uniquement, surchargeable).
+# Jamais ecrase : un projet qui a sa propre table de modeles la garde.
 $modelsSource = Join-Path $sourceRoot 'core/runtime/models.yaml'
 $modelsTarget = Join-Path $opencode 'models.yaml'
 if ((Test-Path -LiteralPath $modelsSource) -and -not (Test-Path -LiteralPath $modelsTarget)) {
     Copy-Item $modelsSource $modelsTarget
 }
 
-# Le gestionnaire de services aussi (séparé du moteur d'agents).
-$servicesSource = Join-Path $adapterRoot 'scripts/services.py'
-if (Test-Path -LiteralPath $servicesSource) {
-    Copy-Item $servicesSource (Join-Path $opencode 'services.py') -Force
+# .gitignore de .opencode (OpenCode + Sayrhazi).
+try {
+    python (Join-Path $sourceRoot 'engine\gitignore.py') --opencode $opencode
+} catch {
+    Write-Host "Avertissement : .gitignore non mis a jour ($($_.Exception.Message))" -ForegroundColor Yellow
 }
 
 # Le dossier personnel OpenCode (~/.opencode/agent) reflete le projet :
