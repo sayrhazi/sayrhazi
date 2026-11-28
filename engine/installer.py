@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_sync import sync_home_opencode
 from updater import migrate_config
+from gitignore import ensure_gitignore
 
 
 def install_project(project: Path, core: Path) -> None:
@@ -56,25 +57,9 @@ def install_project(project: Path, core: Path) -> None:
     for warning in mwarns:
         print("  ALERTE: " + warning)
 
-    scripts = core / "runtimes" / "opencode" / "scripts"
-    # sayrhazi-modules.py doit exister AVANT le serveur (importé par
-    # sayrhazi-serveur.py) ; le dashboard web passe par sayrhazi-serveur.py.
-    for name in ("watch-work.py", "services.py", "sayrhazi-modules.py",
-                 "sayrhazi-serveur.py", "agent_sync.py"):
-        src = scripts / name
-        if src.is_file():
-            shutil.copy2(src, opencode / name)
-
-    static_src = scripts / "static"
-    static_dst = opencode / "static"
-    if static_src.is_dir():
-        for src in sorted(static_src.rglob("*")):
-            if not src.is_file():
-                continue
-            rel = src.relative_to(static_src)
-            dst = static_dst / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+    # Le runtime (watcher, serveur, dashboard statique) vit desormais dans le
+    # noyau installe et n'est plus copie dans le projet (cf. docs/brouillon).
+    # Seul `models.yaml` reste copie s'il est absent (surchargeable par projet).
 
     # Synchroniser le dossier personnel OpenCode (~/.opencode/agent) avec le
     # projet : OpenCode y lit le `model:` de chaque agent au lancement. La
@@ -88,6 +73,9 @@ def install_project(project: Path, core: Path) -> None:
                   + ", ".join(ecrits))
     except OSError as exc:
         print("Avertissement : synchronisation de ~/.opencode/agent impossible (" + str(exc) + ")")
+
+    # .gitignore de .opencode (OpenCode + Sayrhazi, idempotent).
+    ensure_gitignore(opencode)
 
     # Registre des fenetres de contexte (dashboard uniquement). Jamais ecrase :
     # un projet peut declarer sa propre table de modeles, comme le fait deja

@@ -5,8 +5,9 @@ Usage :
     python cli/main.py server [--port PORT] [--root CHEMIN]
     sayrhazi server [--port PORT] [--root CHEMIN]
 
-Sans --root : remonte depuis le repertoire courant jusqu'a trouver
-.opencode/sayrhazi-serveur.py (projet installe).
+Le serveur (et ses assets statiques) vivent dans le noyau Sayrhazi installe ;
+seul `--root` pointe vers le projet cible. Sans --root : remonte depuis le
+repertoire courant jusqu'a trouver `.opencode/sayrhazi.yaml`.
 """
 from __future__ import annotations
 
@@ -17,11 +18,20 @@ import time
 from pathlib import Path
 
 
+def core_root() -> Path:
+    """Racine du noyau Sayrhazi installe (paquet npm ou clone local)."""
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def server_script() -> Path:
+    return core_root() / "runtimes" / "opencode" / "scripts" / "sayrhazi-serveur.py"
+
+
 def find_project_root(start: Path) -> Path | None:
-    """Remonte depuis start pour trouver .opencode/sayrhazi-serveur.py."""
+    """Remonte depuis start pour trouver .opencode/sayrhazi.yaml."""
     current = start.resolve()
     for candidate in [current, *current.parents]:
-        if (candidate / ".opencode" / "sayrhazi-serveur.py").is_file():
+        if (candidate / ".opencode" / "sayrhazi.yaml").is_file():
             return candidate
     return None
 
@@ -33,7 +43,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=8363, help="Port d'ecoute")
     parser.add_argument(
         "--root", type=str, default=None,
-        help="Racine du projet Sayrhazi (défaut : detectee depuis le repertoire courant)",
+        help="Racine du projet Sayrhazi (defaut : detectee depuis le repertoire courant)",
     )
     args = parser.parse_args()
 
@@ -42,21 +52,22 @@ def main() -> int:
     else:
         root = find_project_root(Path.cwd())
     if root is None:
-        print("ERREUR : aucun projet Sayrhazi installe (.opencode/sayrhazi-serveur.py introuvable).")
+        print("ERREUR : aucun projet Sayrhazi installe (.opencode/sayrhazi.yaml introuvable).")
         print("       Lancez d'abord 'sayrhazi <projet>' puis 'sayrhazi update'.")
         print("       Utilisez --root <chemin> pour specifier la racine manuellement.")
         return 2
-
-    server = root / ".opencode" / "sayrhazi-serveur.py"
-    if not server.is_file():
-        print(f"ERREUR : {server} absent.")
-        print("       Relancez 'sayrhazi update' pour recuperer le dernier noyau.")
+    if not (root / ".opencode" / "sayrhazi.yaml").is_file():
+        print(f"ERREUR : {root / '.opencode' / 'sayrhazi.yaml'} absent.")
+        print("       Lancez d'abord 'sayrhazi <projet>' puis 'sayrhazi update'.")
         return 2
 
-    cmd = [sys.executable, str(server), "--port", str(args.port)]
-    if args.root:
-        cmd += ["--root", str(root)]
+    server = server_script()
+    if not server.is_file():
+        print(f"ERREUR : serveur Sayrhazi introuvable dans le noyau : {server}")
+        print("       Reinstallez le noyau : npm install -g sayrhazi@latest")
+        return 2
 
+    cmd = [sys.executable, str(server), "--port", str(args.port), "--root", str(root)]
     proc = subprocess.Popen(cmd, cwd=str(root))
     try:
         while True:
@@ -65,7 +76,7 @@ def main() -> int:
                 return ret
             time.sleep(0.1)
     except KeyboardInterrupt:
-        print("\nInterruption : envoi du signal d'arrêt au serveur...")
+        print("\nInterruption : envoi du signal d'arret au serveur...")
         proc.terminate()
         try:
             proc.wait(timeout=10)

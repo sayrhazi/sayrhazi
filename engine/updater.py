@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Update Sayrhazi - met a jour agents + watcher + migre la config.
+"""Update Sayrhazi - met a jour agents + migre la config.
 
-Copie les fichiers pilotes par le noyau (agent/*.md, watch-work.py) avec
-ecrasement. Migre `.opencode/sayrhazi.yaml` en douceur : cles manquantes du
+Copie les fichiers pilotes par le noyau (agent/*.md) avec ecrasement.
+Nettoie les anciens fichiers runtime/dashboard copies par les versions
+precedentes. Migre `.opencode/sayrhazi.yaml` en douceur : cles manquantes du
 template ajoutees (avec backup horodate dans backup/), valeurs existantes
 jamais ecrasees, ligne `version:` alignee sur le noyau. Merge aussi les regles
 par defaut manquantes dans `.opencode/opencode.json` (question/external_directory
@@ -25,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_sync import read_model, write_model, sync_home_opencode
+from gitignore import ensure_gitignore
 
 VERSION_RE = re.compile(r'^\s*version:\s*"([^"]+)"\s*(#.*)?$', re.MULTILINE)
 TOP_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
@@ -263,23 +265,32 @@ def main() -> int:
         shutil.copy2(models_registry, opencode / "models.yaml")
         updated += 1
 
-    for name in ("watch-work.py", "services.py", "sayrhazi-modules.py",
-                 "sayrhazi-serveur.py", "agent_sync.py"):
-        src = core / "runtimes" / "opencode" / "scripts" / name
-        if src.is_file():
-            shutil.copy2(src, opencode / name)
-            updated += 1
-    # Fichiers statiques du dashboard web (HTML, CSS, JS)
-    static_src = core / "runtimes" / "opencode" / "scripts" / "static"
-    static_dst = opencode / "static"
-    if static_src.is_dir():
-        for f in static_src.rglob("*"):
-            if f.is_file():
-                rel = f.relative_to(static_src)
-                dst = static_dst / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(f, dst)
-                updated += 1
+    # Nettoyage des anciens fichiers runtime/dashboard copies par les versions
+    # precedentes (migration vers noyau installe). Prudent : uniquement les
+    # fichiers noyau connus, jamais config/rapports/historique.
+    legacy_py = ("watch-work.py", "services.py", "sayrhazi-modules.py",
+                 "sayrhazi-serveur.py", "agent_sync.py", "watch-tui.py",
+                 "watch-web.py")
+    for name in legacy_py:
+        path = opencode / name
+        if path.is_file():
+            try:
+                path.unlink()
+                print("  - (legacy) " + str(path.relative_to(root)))
+            except OSError as exc:
+                print("  ALERTE: suppression legacy impossible " + str(path) + " : " + str(exc))
+    legacy_static = opencode / "static"
+    if legacy_static.is_dir():
+        try:
+            shutil.rmtree(legacy_static)
+            print("  - (legacy) " + str(legacy_static.relative_to(root)))
+        except OSError as exc:
+            print("  ALERTE: suppression legacy impossible " + str(legacy_static) + " : " + str(exc))
+    # .gitignore de .opencode (OpenCode + Sayrhazi, idempotent).
+    added_gitignore = ensure_gitignore(opencode)
+    if added_gitignore:
+        print("  + .gitignore " + ", ".join(added_gitignore))
+
     # workflow.yaml (Lot 2) : créé si absent, jamais touché sinon.
     tmpl_workflow = core / "runtimes" / "opencode" / "templates" / "workflow.yaml"
     if not (opencode / "workflow.yaml").is_file() and tmpl_workflow.is_file():

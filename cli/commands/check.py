@@ -212,29 +212,12 @@ def main() -> int:
         except (OSError, json.JSONDecodeError) as exc:
             ko(f"opencode.json invalide: {exc}")
 
-    # 6. watcher (recommande, non bloquant strict)
-    if (opencode / "watch-work.py").is_file():
-        ok("watch-work.py present")
+    # 6. runtime/dashboard : servi depuis le noyau installe (non copie dans le projet)
+    core_server = Path(__file__).resolve().parent.parent.parent / "runtimes" / "opencode" / "scripts" / "sayrhazi-serveur.py"
+    if core_server.is_file():
+        ok("serveur Sayrhazi present dans le noyau installe")
     else:
-        warn("watch-work.py absent (relance Sayrhazi-Install pour l'ajouter)")
-
-    # 6b. gestionnaire de services (recommande, non bloquant strict)
-    if (opencode / "services.py").is_file():
-        ok("services.py present")
-    else:
-        warn("services.py absent (lance `update sayrhazi` pour l'ajouter)")
-
-    # 6c. briques partagées (lecture OpenCode + handler web) - cœur du dashboard web.
-    modules = opencode / "sayrhazi-modules.py"
-    server = opencode / "sayrhazi-serveur.py"
-    if not modules.is_file():
-        warn("sayrhazi-modules.py absent (lance `update sayrhazi` pour l'ajouter)")
-    else:
-        ok("sayrhazi-modules.py present")
-    if not server.is_file():
-        warn("sayrhazi-serveur.py absent (lance `update sayrhazi` pour l'ajouter)")
-    else:
-        ok("sayrhazi-serveur.py present")
+        warn("serveur Sayrhazi introuvable dans le noyau (reinstallez : npm install -g sayrhazi@latest)")
 
     # 6d. registre des fenetres de contexte (dashboard)
     if (opencode / "models.yaml").is_file():
