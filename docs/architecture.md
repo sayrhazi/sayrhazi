@@ -4,7 +4,7 @@
 
 Sayrhazi est un workflow multi-agents portable. Il organise le cycle de développement autour de rôles spécialisés, de rapports courts et d'un historique local au projet. Sayrhazi n'est pas une application métier ni un service métier ; son serveur web (tableaux de bord, conversations) est un outil de travail indépendant, démarré par `sayrhazi server`. Sayrhazi n'impose ni base de données côté projet, ni Docker.
 
-Le noyau est versionné séparément des applications qui l'utilisent. Une application installe une copie locale des agents et des modèles dans son propre dossier `.opencode/`.
+Le noyau est versionné séparément des applications qui l'utilisent. Une application installe une copie locale des agents dans son propre dossier `.opencode/`. Le runtime (watcher, serveur unifié, dashboard web et ses assets) vit dans le noyau Sayrhazi installé et n'est pas copié dans le projet ; `sayrhazi server` le lance depuis le noyau avec le projet cible.
 
 ## Deux niveaux
 
@@ -29,15 +29,16 @@ Projet/
     ├── sayrhazi.yaml      configuration locale
     ├── opencode.json      permissions locales
     ├── workflow.yaml      parcours déclaratif piloté par le watcher
-    ├── watch-work.py      orchestrateur du workflow
-    ├── sayrhazi-modules.py briques partagées (lecture OpenCode + handler web)
-    ├── sayrhazi-serveur.py serveur unifié (dashboard web + watcher)
     ├── models.yaml        fenêtres de contexte connues (dashboard)
-    ├── static/            fichiers du dashboard web (index.html, style.css, sayrhazi-server.js…)
+    ├── .gitignore         entrées OpenCode + Sayrhazi (state/, backup/, pycache)
     ├── resume/
     ├── history/
-    └── features/
-```
+    ├── features/
+    ├── state/             local à la machine (à ignorer par git)
+    └── backup/            backups de config (à ignorer par git)
+
+Le runtime (watcher, serveur unifié, dashboard web et ses assets) vit dans le
+noyau Sayrhazi installé : `sayrhazi server` le lance avec le projet cible.
 
 ## Interfaces du projet
 

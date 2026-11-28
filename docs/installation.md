@@ -58,15 +58,19 @@ sourcer. Le binaire `sayrhazi` n'a aucune dépendance au profil de terminal.
 
 ## Dashboard web
 
-Le dashboard web (`sayrhazi-serveur.py`, servi par le serveur unifié)
-s'ouvre sur **`http://localhost:8363`** via `sayrhazi server`. C'est l'interface
-graphique de Sayrhazi : état du workflow, rapports des agents, création et suppression
-de discussions avec les agents via l'API native OpenCode (renommage automatique
-du titre, synchronisé - sessionID réel), streaming token par token avec
-indicateurs d'activité, pied de bulle agent (modèle + durée de tour) et bouton
-de copie sous le message utilisateur.
+Le dashboard web (serveur unifié `sayrhazi-serveur.py`, dans le noyau installé)
+s'ouvre sur **`http://localhost:8363`** via `sayrhazi server` (avec `--root <projet>`
+si la racine n'est pas détectée). C'est l'interface graphique de Sayrhazi : état
+du workflow, rapports des agents, création et suppression de discussions avec les
+agents via l'API native OpenCode (renommage automatique du titre, synchronisé -
+sessionID réel), streaming token par token avec indicateurs d'activité, pied de
+bulle agent (modèle + durée de tour) et bouton de copie sous le message utilisateur.
 
-`sayrhazi-modules.py` est désormais l'unique module partagé par le dashboard web (et les tests) pour tout ce qui concerne les données coordination, rapports et métriques OpenCode. Il n'a aucune dépendance externe, notamment pas `textual`.
+Le watcher est piloté par les boutons Démarrer/Arrêter du dashboard ; il n'y a
+plus de script à lancer manuellement dans `.opencode/`. `sayrhazi-modules.py`
+est le module partagé par le dashboard web (et les tests) pour tout ce qui concerne
+les données coordination, rapports et métriques OpenCode. Il n'a aucune dépendance
+externe, notamment pas `textual`.
 
 Pour recharger proprement après mise à jour, faire un Ctrl+F5 ; les assets sont
 servis avec `Cache-Control: no-store`.
