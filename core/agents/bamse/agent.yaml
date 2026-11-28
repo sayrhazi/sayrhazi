@@ -6,4 +6,4 @@ mode: primary
 # Choisissez votre modèle dans .opencode/models.yaml (ex. opencode/big-pickle)
 model: opencode/big-pickle
 color: "#22C55E"
-display_key: agents.builder
+display_key: agents.builder-back

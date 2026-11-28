@@ -73,10 +73,23 @@ class TestSchema(unittest.TestCase):
         self.assertIsNone(perr, perr)
         violations = validate_against_schema(data, schema)
         self.assertEqual(violations, [], violations)
+        self.assertIn("builder-front:", text)
+        self.assertIn("builder-back:", text)
+        self.assertNotIn("designer:", text)
+        self.assertNotIn("\n  builder:", text)
+
+    def test_designer_refuse(self):
+        schema, _ = load_schema(ROOT)
+        text = (ROOT / "runtimes" / "opencode" / "templates" / "sayrhazi.yaml").read_text(encoding="utf-8")
+        text = text.replace("A_COMPLETER", "test").replace("  builder-front: Ali\n", "  designer: Ali\n")
+        data, perr = parse_simple_yaml(text)
+        self.assertIsNone(perr, perr)
+        violations = validate_against_schema(data, schema)
+        self.assertTrue(any("designer" in v for v in violations), violations)
 
     def test_enum_refuse(self):
         schema, _ = load_schema(ROOT)
-        data, _ = parse_simple_yaml("workflow:\n  name: Sayrhazi\n  version: x\nproject:\n  name: P\n  type: api\nagents:\n  architect: A\n  designer: D\n  builder: B\n  reviewer: R\n  security: S\n  qa: Q\ntechnical:\n  language: L\n  framework: F\n  database_type: oracle\n  database_driver: none\n  database_name: null\n  package_manager: yarn\ncommands:\n  install: i\n  dev: d\n  build: b\n  test: t\n  lint: l\nquality:\n  security_audit_required_by_default: true\n  visual_qa_required: false\n  required_checks: []\n")
+        data, _ = parse_simple_yaml("workflow:\n  name: Sayrhazi\n  version: x\nproject:\n  name: P\n  type: api\nagents:\n  architect: A\n  builder-front: D\n  builder-back: B\n  reviewer: R\n  security: S\n  qa: Q\ntechnical:\n  language: L\n  framework: F\n  database_type: oracle\n  database_driver: none\n  database_name: null\n  package_manager: yarn\ncommands:\n  install: i\n  dev: d\n  build: b\n  test: t\n  lint: l\nquality:\n  security_audit_required_by_default: true\n  visual_qa_required: false\n  required_checks: []\n")
         violations = validate_against_schema(data, schema)
         self.assertTrue(any("database_type" in v for v in violations), violations)
 
@@ -146,6 +159,22 @@ class TestReport(unittest.TestCase):
                            'completed_at: "2026-09-26T10:00:00+04:00"\nsummary: Fait.\n')
         self.assertEqual(rep.get("task_id"), "FEATURE-001")
         self.assertEqual(validate_report(rep), [])
+
+    def test_controles_bloc_flux(self):
+        from report import parse_report, validate_task
+        rep = parse_report("task_id: FEATURE-001\ntitle: T\nstatus: À IMPLÉMENTER\n"
+                           "agents_required: [build-front, build-back]\n"
+                           "controls_required: [review, integrated]\n"
+                           "controls: {review: OK, integrated: OK}\n")
+        self.assertEqual(rep["controls"], {"review": "OK", "integrated": "OK"})
+        self.assertEqual(validate_task(rep), [], validate_task(rep))
+
+    def test_controles_chaine_sans_trace(self):
+        from report import validate_task
+        data = {"task_id": "F-1", "title": "T", "status": "À IMPLÉMENTER",
+                "controls_required": ["review"], "controls": "review: OK"}
+        erreurs = validate_task(data)
+        self.assertTrue(any("controls" in v for v in erreurs), erreurs)
 
     def test_task_id_formats(self):
         from report import parse_report, validate_report

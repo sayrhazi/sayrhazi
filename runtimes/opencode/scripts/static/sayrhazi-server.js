@@ -521,6 +521,7 @@ function showChat(agentFile) {
     sessionStorage.setItem('sayrhazi_selected_chat_agent', agentFile);
     currentSessionId = null;
   }
+  updateUsageRing(0);
 
   // Mettre à jour le header
   const statusEl = document.getElementById("chat-agent-status");
@@ -1598,6 +1599,7 @@ function removeChatSession(sessionId) {
   chatSessions = chatSessions.filter(s => s.session !== sessionId);
   if (currentSessionId === sessionId) {
     currentSessionId = null;
+    updateUsageRing(0);
     disconnectSSE();
     const conv = document.getElementById("chat-conversation");
     if (conv) {
@@ -2908,6 +2910,7 @@ async function startNewSession() {
     if (data.ok && data.session_id) {
       stashComposerAttachments(currentSessionId);
       currentSessionId = data.session_id;
+      updateUsageRing(0);
       pendingRevert = null;
       composerAttachments = [];
       composerAttachmentsBySession[currentSessionId] = [];
@@ -5872,7 +5875,7 @@ function updateUsageRing(pct, tokens, limit) {
 }
 
 async function refreshUsageRing(sessionId) {
-  if (!sessionId) { updateUsageRing(null); return; }
+  if (!sessionId) { updateUsageRing(0); return; }
   try {
     const resp = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/info");
     if (!resp.ok) return;

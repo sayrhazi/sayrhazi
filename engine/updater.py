@@ -80,21 +80,51 @@ def migrate_config(inst_path: Path, tmpl_path: Path, history_dir: Path) -> tuple
             added.append("technical.database_type/driver/name (remplace database:)")
             changed = True
 
-    # 1b. Cle `designer:` manquante dans une section agents existante.
-    if has(r"^\s*architect\s*:") and not has(r"^\s*designer\s*:"):
-        # Extraire la ligne designer depuis le template et l'ajouter après architect
-        designer_line = None
-        for tmpl_line in tmpl_lines:
-            if re.match(r"^\s*designer\s*:", tmpl_line):
-                designer_line = tmpl_line
-                break
-        if designer_line:
-            for i, l in enumerate(inst_lines):
-                if re.match(r"^\s*architect\s*:", l):
-                    inst_lines.insert(i + 1, designer_line)
-                    added.append("agents.designer (cle ajoutee depuis le template)")
-                    changed = True
+    # 1b. Roles stables : `designer`/`builder` -> `builder-front`/`builder-back`.
+    def val(line: str) -> str:
+        return line.split(":", 1)[1].split("#", 1)[0].strip().strip("\"'")
+
+    def find(pattern: str) -> int | None:
+        return next((i for i, l in enumerate(inst_lines) if re.match(pattern, l)), None)
+
+    designer_idx = find(r"^\s*designer\s*:")
+    builder_idx = find(r"^\s*builder\s*:")
+    designer_val = val(inst_lines[designer_idx]) if designer_idx is not None else None
+    builder_val = val(inst_lines[builder_idx]) if builder_idx is not None else None
+
+    if builder_idx is not None:
+        if not has(r"^\s*builder-back\s*:"):
+            inst_lines[builder_idx] = re.sub(r"^(\s*)builder\s*:", r"\1builder-back:", inst_lines[builder_idx])
+            added.append("agents.builder-back (ancienne cle builder renommee)")
+        else:
+            inst_lines[builder_idx] = None
+            added.append("agents.builder (cle legacy retiree, builder-back deja present)")
+            if builder_val:
+                warns.append(f"ancienne cle builder={builder_val} ignoree (builder-back deja present)")
+        changed = True
+
+    if designer_idx is not None:
+        inst_lines[designer_idx] = None
+        added.append("agents.designer (cle legacy retiree)")
+        changed = True
+
+    inst_lines = [l for l in inst_lines if l is not None]
+
+    if not has(r"^\s*builder-front\s*:"):
+        front_val = designer_val
+        if not front_val:
+            for tmpl_line in tmpl_lines:
+                if re.match(r"^\s*builder-front\s*:", tmpl_line):
+                    front_val = val(tmpl_line)
                     break
+        if front_val:
+            anchor = find(r"^\s*builder-back\s*:")
+            if anchor is None:
+                anchor = find(r"^\s*architect\s*:")
+            inst_lines.insert(anchor if anchor is not None else 0, f"  builder-front: {front_val}")
+            added.append("agents.builder-front (ajoutee depuis designer)" if designer_val
+                         else "agents.builder-front (cle ajoutee depuis le template)")
+            changed = True
 
     # 2. Sections top-level du template integralement absentes -> ajout.
     inst_tops = {m.group(1) for l in inst_lines if (m := TOP_KEY_RE.match(l))}
