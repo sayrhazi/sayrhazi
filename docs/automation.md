@@ -67,7 +67,7 @@ python engine/state.py --reconcile --project .
 
 La réconciliation lit l'état, relit `workflow.yaml`, vérifie les rapports du `task_id` actif, ne retient que les étapes éligibles, ne relance jamais une étape terminée (sauf retour `CORRECTIONS NÉCESSAIRES` ou `qa.txt À COMPLÉTER` vers l'implémentation) et signale toute incohérence au lieu de la deviner. `tunda sayrhazi` contrôle la présence et la validité de l'état sans bloquer. Le watcher lit la config et met à jour l'état minimal + le journal (la réconciliation complète reste `engine/state.py --reconcile`).
 
-## Moteur (`runtimes/opencode/scripts/watch-work.py`, installé dans `.opencode/`)
+## Moteur (`runtimes/opencode/scripts/watch-work.py`, dans le noyau installé ; piloté par le dashboard)
 
 Le watcher est devenu un moteur piloté par `.opencode/workflow.yaml` : pour chaque étape `auto: true`, il vérifie rapport stable, `task_id` + statut autorisés, condition satisfaite et sortie non existante, puis appelle l'agent du rôle (prompt, minuteur, durée, vérification du rapport produit). Verrou d'instance unique, anti-double en mémoire + sortie existante (point 7), journal `history/workflow-log.md`, mise à jour minimale de `state/workflow-state.yaml`. Sans `workflow.yaml` valide, repli sur la transition historique `backend.txt TERMINÉ → Hadji`, sans jamais planter.
 
@@ -144,7 +144,7 @@ La compaction d'OpenCode n'a pas de cas particulier : elle est marquée par un p
 
 Aucun pourcentage cumulatif n'est affiché : additionner des fenêtres de sessions différentes n'a pas de sens.
 
-OpenCode ne stocke nulle part la fenêtre de contexte d'un modèle (ni en base, ni dans sa configuration). Sayrhazi la lit dans `core/runtime/models.yaml`, installé dans `.opencode/models.yaml` et surchargeable par projet. Modèle absent du registre → `n/d` : mieux vaut une métrique absente qu'un pourcentage silencieusement faux ; tokens et coût restent affichés. Au démarrage de `sayrhazi server`, le registre est réécrit depuis `GET /config/providers` : l'en-tête explicatif est préservé, les modèles retirés du catalogue sont supprimés et les modèles `opencode` gratuits sont placés en tête, dans l'ordre affiché par la TUI. `tunda sayrhazi` contrôle la présence du registre, de `sayrhazi-modules.py` et nomme la commande d'installation adaptée à la plateforme.
+OpenCode ne stocke nulle part la fenêtre de contexte d'un modèle (ni en base, ni dans sa configuration). Sayrhazi la lit dans `core/runtime/models.yaml`, installé dans `.opencode/models.yaml` et surchargeable par projet. Modèle absent du registre → `n/d` : mieux vaut une métrique absente qu'un pourcentage silencieusement faux ; tokens et coût restent affichés. Au démarrage de `sayrhazi server`, le registre est réécrit depuis `GET /config/providers` : l'en-tête explicatif est préservé, les modèles retirés du catalogue sont supprimés et les modèles `opencode` gratuits sont placés en tête, dans l'ordre affiché par la TUI. `tunda sayrhazi` contrôle la présence du registre et du serveur dans le noyau installé, et nomme la commande d'installation adaptée à la plateforme.
 
 ### Panneau de détail
 
@@ -174,7 +174,7 @@ La console colore les mots importants (agents, `task_id`, pourcentages, `ERREUR`
 
 Le dashboard web présente une interface HTML autonome sur `http://localhost:8363` (`sayrhazi server`) : état du workflow en direct, rapports d'agents détaillés (avec surlignage et diffs), sidebar listant les discussions, création de discussions pour un agent via l'API native d'OpenCode (`session_id` réel), suppression et renommage automatiques, streaming token par token du dernier tour, indicateur « L'agent est en cours… », copie du message utilisateur, pied de bulle agent (modèle et durée de tour, comme la TUI).
 
-Le serveur unifié `sayrhazi-serveur.py` assure les deux rôles dans un seul processus : servir le dashboard web et lancer/arrêter le watcher (`watch-work.py`). Le watcher est aussi accessible depuis la barre de navigation (`?start`/`?stop`). Les assets front (`static/`) sont servis avec `Cache-Control: no-store`.
+Le serveur unifié `sayrhazi-serveur.py` (dans le noyau installé, lancé par `sayrhazi server`) assure les deux rôles dans un seul processus : servir le dashboard web et lancer/arrêter le watcher (`watch-work.py`). Le watcher est aussi accessible depuis la barre de navigation (`?start`/`?stop`). Les assets front (`static/`, dans le noyau) sont servis avec `Cache-Control: no-store`.
 
 Les discussions sont ouvertes en bas (dernier message visible). Supprimer une discussion efface aussi les sessions enfants d'OpenCode - la suppression passe par l'endpoint natif `DELETE /session/:id`. Le renommage automatique du titre utilise l'agent natif `title` d'OpenCode, déclenché par le premier message utilisateur.
 
