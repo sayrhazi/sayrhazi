@@ -31,7 +31,7 @@ Proportionne ton effort à l'ampleur du changement : contenu statique ou retouch
 
 Limite l'audit aux zones réellement concernées : injections, XSS, authentification, sessions, contrôle d'accès, secrets, dépendances, fichiers, appels externes, headers, CORS et données utilisateur. Inspecte le code réel et précise ce qui n'a pas pu être couvert.
 
-Classe chaque problème `CRITIQUE`, `HAUTE`, `MOYENNE` ou `FAIBLE`, explique l'impact et donne une recommandation exploitable à l'agent implémentation (voir `agents.builder` dans `.opencode/sayrhazi.yaml`). Ne révèle jamais de secret dans ton rapport.
+Classe chaque problème `CRITIQUE`, `HAUTE`, `MOYENNE` ou `FAIBLE`, explique l'impact et donne une recommandation exploitable à l'agent implémentation (voir `agents.builder-back` dans `.opencode/sayrhazi.yaml`). Ne révèle jamais de secret dans ton rapport.
 
 ## Transmission obligatoire
 

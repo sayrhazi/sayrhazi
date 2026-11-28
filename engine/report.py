@@ -104,6 +104,22 @@ def _flow_list(value: str) -> list[str] | None:
     return [_coerce(_clean(p)) for p in inner.split(",")]
 
 
+def _flow_map(value: str) -> dict | None:
+    text = value.strip()
+    if not (text.startswith("{") and text.endswith("}")):
+        return None
+    inner = text[1:-1].strip()
+    if not inner:
+        return {}
+    result: dict = {}
+    for part in inner.split(","):
+        if ":" not in part:
+            return None
+        key, val = part.split(":", 1)
+        result[_clean(key)] = _coerce(_clean(val))
+    return result
+
+
 def _coerce(value: str):
     """`true`/`false` -> bool, `null`/`~` -> None, sinon la chaine telle quelle."""
     low = value.lower()
@@ -147,7 +163,11 @@ def parse_report(text: str) -> dict:
             pending_key = key
             continue
         flow = _flow_list(value)
-        data[key] = flow if flow is not None else _coerce(_clean(value))
+        if flow is not None:
+            data[key] = flow
+            continue
+        mapping = _flow_map(value)
+        data[key] = mapping if mapping is not None else _coerce(_clean(value))
     return data
 
 
@@ -240,7 +260,7 @@ def validate_task(data: dict) -> list[str]:
             if name not in CONTROL_NAMES:
                 errors.append(f"controle requis `{name}` inconnu (attendu : {list(CONTROL_NAMES)})")
             else:
-                etat = (controls or {}).get(name)
+                etat = controls.get(name) if isinstance(controls, dict) else None
                 if etat is None or str(etat).strip() == "En attente":
                     errors.append(f"controle requis `{name}` est en attente (n'est pas encore OK)")
                 elif str(etat).strip() == "Non requis":

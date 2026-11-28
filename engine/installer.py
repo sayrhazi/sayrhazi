@@ -3,7 +3,8 @@
 
 Cree .opencode/agent|resume|history|features|state|backup, recopie agents + watcher
 (Force), cree AGENTS.md / sayrhazi.yaml / opencode.json uniquement si
-absents. Ne supprime ni ne remplace rapports, historiques ou config.
+absents. Migre aussi une config existante (cles legacy) avec backup horodate.
+Ne supprime ni ne remplace rapports, historiques ou config.
 Synchronise ensuite le dossier personnel OpenCode (~/.opencode/agent) avec
 le projet : c'est là qu'OpenCode lit le `model:` au lancement.
 
@@ -19,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_sync import sync_home_opencode
+from updater import migrate_config
 
 
 def install_project(project: Path, core: Path) -> None:
@@ -44,6 +46,15 @@ def install_project(project: Path, core: Path) -> None:
                        ("workflow.yaml", opencode / "workflow.yaml")):
         if not dest.is_file():
             shutil.copy2(templates / name, dest)
+
+    added, backup, mwarns = migrate_config(
+        opencode / "sayrhazi.yaml", templates / "sayrhazi.yaml", opencode / "backup")
+    if backup:
+        print("Config migree (backup: " + str(backup) + ") :")
+        for item in added:
+            print("  +" + item)
+    for warning in mwarns:
+        print("  ALERTE: " + warning)
 
     scripts = core / "runtimes" / "opencode" / "scripts"
     # sayrhazi-modules.py doit exister AVANT le serveur (importé par

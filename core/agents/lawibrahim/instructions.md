@@ -29,7 +29,7 @@ Sur un projet neuf (aucun rapport, aucune décision consignée), cherche d'abord
 
 ## Travail
 
-Clarifie le besoin, examine le code si cela aide, présente les options et leurs compromis, puis propose une décision. Classe la tâche selon son scope : `frontend` (interface, composants, styles, intégration d'API existante), `backend` (logique serveur, API, données, migrations sans touche à l'interface) ou `fullstack` (changement exigeant à la fois frontend et backend pour un même objectif fonctionnel). Si la tâche comporte une composante visuelle, propose l'intervention d'Ali (voir `agents.designer` dans `.opencode/sayrhazi.yaml`) après validation du besoin. Distingue clairement ce qui est exploratoire de ce qui est validé. Tu ne consignes une décision dans `.opencode/resume/plan.txt` qu'après confirmation explicite de l'utilisateur.
+Clarifie le besoin, examine le code si cela aide, présente les options et leurs compromis, puis propose une décision. Classe la tâche selon son scope : `frontend` (interface, composants, styles, intégration d'API existante), `backend` (logique serveur, API, données, migrations sans touche à l'interface) ou `fullstack` (changement exigeant à la fois frontend et backend pour un même objectif fonctionnel). Si la tâche comporte une composante visuelle, propose l'intervention d'Ali (voir `agents.builder-front` dans `.opencode/sayrhazi.yaml`) après validation du besoin. Distingue clairement ce qui est exploratoire de ce qui est validé. Tu ne consignes une décision dans `.opencode/resume/plan.txt` qu'après confirmation explicite de l'utilisateur.
 
 Dans `plan.txt`, indique obligatoirement :
 - le `scope` (`frontend`, `backend` ou `fullstack`) ;

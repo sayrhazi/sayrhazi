@@ -63,7 +63,7 @@ class TestIntegration(unittest.TestCase):
             self.assertTrue((project / ".opencode" / "backup").is_dir())
             cfg = project / ".opencode" / "sayrhazi.yaml"
             text = cfg.read_text(encoding="utf-8")
-            text = text.replace("  designer: Ali\n", "")
+            text = text.replace("  builder-front: Ali\n", "")
             cfg.write_text(text, encoding="utf-8")
             added, backup, _warns = migrate_config(
                 cfg, ROOT / "runtimes" / "opencode" / "templates" / "sayrhazi.yaml",
@@ -71,6 +71,42 @@ class TestIntegration(unittest.TestCase):
             self.assertIsNotNone(backup)
             self.assertTrue(str(backup).replace("\\", "/").startswith(
                 str(project / ".opencode" / "backup").replace("\\", "/")))
+
+    def test_migration_builder_legacy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            install_project(project, ROOT)
+            cfg = project / ".opencode" / "sayrhazi.yaml"
+            text = cfg.read_text(encoding="utf-8")
+            text = text.replace("  builder-front: Ali\n", "")
+            text = text.replace("  builder-back: Bamse\n", "  designer: Ali\n  builder: Bamse\n")
+            cfg.write_text(text, encoding="utf-8")
+            added, backup, _warns = migrate_config(cfg, ROOT / "runtimes" / "opencode" / "templates" / "sayrhazi.yaml",
+                                                   project / ".opencode" / "backup")
+            after = cfg.read_text(encoding="utf-8")
+            self.assertNotIn("\n  builder:", after)
+            self.assertNotIn("\n  designer:", after)
+            self.assertIn("  builder-front: Ali", after)
+            self.assertIn("  builder-back: Bamse", after)
+            self.assertTrue(any("builder-back" in a for a in added), added)
+            self.assertTrue(any("builder-front" in a for a in added), added)
+            self.assertIsNotNone(backup)
+
+    def test_install_migre_config_legacy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            install_project(project, ROOT)
+            cfg = project / ".opencode" / "sayrhazi.yaml"
+            text = cfg.read_text(encoding="utf-8")
+            text = text.replace("  builder-front: Ali\n", "")
+            text = text.replace("  builder-back: Bamse\n", "  designer: Ali\n  builder: Bamse\n")
+            cfg.write_text(text, encoding="utf-8")
+            install_project(project, ROOT)
+            after = cfg.read_text(encoding="utf-8")
+            self.assertNotIn("\n  builder:", after)
+            self.assertNotIn("\n  designer:", after)
+            self.assertIn("  builder-front: Ali", after)
+            self.assertIn("  builder-back: Bamse", after)
 
     def test_workflow_cree_jamais_ecrase(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -89,13 +125,13 @@ class TestIntegration(unittest.TestCase):
             install_project(project, ROOT)
             cfg = project / ".opencode" / "sayrhazi.yaml"
             text = cfg.read_text(encoding="utf-8")
-            text = text.replace("  designer: Ali\n", "")
+            text = text.replace("  builder-front: Ali\n", "")
             text = text.replace("  database_type: none", "  database: matest")
             text = re.sub(r'  version: "[^"]+"', '  version: "0.1.0"', text)
             cfg.write_text(text, encoding="utf-8")
             added, backup, warns = migrate_config(cfg, ROOT / "runtimes" / "opencode" / "templates" / "sayrhazi.yaml",
                                                   project / ".opencode" / "history")
-            self.assertTrue(any("designer" in a for a in added), added)
+            self.assertTrue(any("builder-front" in a for a in added), added)
             self.assertTrue(any("database_type" in a for a in added), added)
             self.assertIsNotNone(backup)
             after = cfg.read_text(encoding="utf-8")

@@ -199,6 +199,7 @@ class TestRevertRoutes(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertEqual(data["revert"]["messageID"], "msg_42")
         self.assertEqual(data["summary"]["files"], 2)
+        self.assertEqual(data["usage_pct"], 0)
 
     def test_rename_transmet_title_et_renvoie_titre(self):
         previous = sayrhazi_serveur.opencode_server

@@ -1,3 +1,9 @@
+﻿## 0.17.1 - 2026-11-28
+
+- Fix `checker`/`tunda` : `controls: {review: OK, ...}` est désormais lu comme un mapping ; une valeur `controls` invalide est signalée sans faire échouer la validation.
+- Config : `agents.designer` et `agents.builder` sont retirés au profit de `agents.builder-front` / `agents.builder-back`. Update/install migrent les anciennes clés avec backup, en reprenant la valeur de `designer` pour `builder-front`.
+- Dashboard : l'indicateur d'usage du contexte repart de 0 % à l'ouverture d'une nouvelle discussion, sans reprendre la session quittée.
+
 ## 0.17.0 - 2026-11-24
 
 - CLI : `sayrhazi [chemin]` (dont `sayrhazi .`) installe depuis le noyau puis contrôle ; le chemin est aussi accepté après une sous-commande (`sayrhazi check .`).

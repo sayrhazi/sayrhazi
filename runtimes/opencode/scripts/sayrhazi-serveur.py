@@ -2324,6 +2324,7 @@ class ServerHandler(_mod.Handler):
         usage_pct = None
         usage_tokens = None
         usage_limit = None
+        payload = None
         try:
             db_path = opencode_db_path()
             if db_path:
@@ -2339,6 +2340,9 @@ class ServerHandler(_mod.Handler):
                         usage_limit = limit
         except Exception:
             pass
+        if usage_pct is None and payload is None:
+            usage_pct = 0.0
+            usage_tokens = 0
 
         self._send_json({
             "ok": True,

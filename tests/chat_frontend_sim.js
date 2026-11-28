@@ -167,6 +167,11 @@ const agentWorkingEl = makeEl("div");
 const questionTabsEl = makeEl("div");
 const questionBodyEl = makeEl("div");
 const questionDismissEl = makeEl("button");
+const usageRingEl = makeEl("div");
+const usageRingTextEl = makeEl("span");
+const usageRingFgEl = makeEl("circle");
+usageRingFgEl.classList.add("chat-usage-ring-fg");
+usageRingEl.querySelector = (sel) => sel === ".chat-usage-ring-fg" ? usageRingFgEl : null;
 const elements = {
   "chat-session-list": listEl,
   "chat-conversation": convEl,
@@ -191,6 +196,8 @@ const elements = {
   "question-tabs": questionTabsEl,
   "question-body": questionBodyEl,
   "question-foot-dismiss": questionDismissEl,
+  "chat-usage-ring": usageRingEl,
+  "chat-usage-ring-text": usageRingTextEl,
   // Floating model tooltip : créé à la volée par ensureFloatTooltip()
   // (via document.body.appendChild), reconnue via id.
   // Not registered here (the mock document tree tracks them through createElement)
@@ -932,6 +939,25 @@ function resetChatState() {
   } catch (e) {
     console.error("warning banner err:", e);
     check("warning banner rendu", false, true);
+  }
+
+  // 21. Nouvelle discussion : l'anneau d'usage ne reprend pas la session quittee.
+  resetChatState();
+  messagesPayload = { ok: true, messages: [] };
+  infoPayload = null;
+  try {
+    await vm.runInContext(`
+      new Promise(function (resolve, reject) {
+        currentSessionId = 'ses_usage_old';
+        updateUsageRing(87, 87000, 100000);
+        startNewSession().then(resolve, reject);
+      })
+    `, ctx);
+    check("usage apres nouvelle session", usageRingTextEl.textContent, "0%");
+    check("anneau apres nouvelle session", usageRingFgEl.style.strokeDasharray, "0 100");
+  } catch (e) {
+    console.error("usage ring sim err:", e);
+    check("usage ring nouvelle session", false, true);
   }
 
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");
