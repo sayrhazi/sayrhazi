@@ -1231,6 +1231,41 @@ def output_verified(project_root: Path, output_report: str, task_id: str) -> boo
     return task_id in text
 
 
+def decide_session(project_root, task_id, agent_file, db_path):
+    """Decide si une session existante peut etre reutilisee (pre-appel).
+
+    Retourne (session_id_to_use, rotation, stored_compacting).
+    rotation=True => nouvelle session. Traite pct=None comme rotation
+    conservatrice (metriques non exploitables).
+    """
+    watcher = read_watcher_state(project_root, task_id)
+    sessions = watcher.get("sessions") if isinstance(watcher.get("sessions"), dict) else {}
+    stored = sessions.get(agent_file)
+    stored = stored if isinstance(stored, dict) else {}
+    stored_sid = str(stored.get("session_id") or "")
+    stored_compacting = stored.get("last_time_compacting") or None
+    rotate = False
+    if db_path is None or last_assistant_message is None:
+        rotate = True
+    elif stored.get("rotation_pending") is True:
+        rotate = True
+    elif stored_sid:
+        pct, _tokens, _limit, _model_key = session_usage_ratio(project_root, db_path, stored_sid)
+        max_usage = session_max_usage(project_root)
+        if pct is None:
+            rotate = True
+        elif pct >= max_usage / 100.0:
+            rotate = True
+        else:
+            current_compacting = (session_time_compacting(db_path, stored_sid)
+                                  if session_time_compacting else None)
+            if (stored_compacting is not None and current_compacting is not None
+                    and current_compacting != stored_compacting):
+                rotate = True
+    session_id_to_use = None if rotate else (stored_sid or None)
+    return session_id_to_use, rotate, stored_compacting
+
+
 def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, str]:
     """Déclenche l'agent d'une étape et vérifie son rapport de sortie. (ok, kind)."""
     agent = (stage.get("agent") or "").strip().lower()
@@ -1248,34 +1283,16 @@ def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, 
     stored_compacting = None
     prefix = f"Sayrhazi {task_id} {agent_file} "
     try:
-        watcher = read_watcher_state(project_root, task_id)
-        sessions = watcher.get("sessions") if isinstance(watcher.get("sessions"), dict) else {}
-        stored = sessions.get(agent_file)
-        stored = stored if isinstance(stored, dict) else {}
-        stored_sid = str(stored.get("session_id") or "")
-        stored_compacting = stored.get("last_time_compacting") or None
-        rotate = False
-        if db_path is None or last_assistant_message is None:
-            # Information indisponible : rotation conservatrice, pas d'estimation.
+        session_id_to_use, rotation_applied, stored_compacting = decide_session(
+            project_root, task_id, agent_file, db_path)
+        if rotation_applied and (db_path is None or last_assistant_message is None):
             log(f"{agent_file} : usage OpenCode indisponible - rotation conservatrice ({task_id})")
-            rotate = True
-        elif stored.get("rotation_pending") is True:
-            rotate = True
-        elif stored_sid:
-            pct, _tokens, _limit, _model_key = session_usage_ratio(project_root, db_path, stored_sid)
-            max_usage = session_max_usage(project_root)
-            if pct is not None and pct >= max_usage / 100.0:
-                rotate = True
-            else:
-                current_compacting = (session_time_compacting(db_path, stored_sid)
-                                      if session_time_compacting else None)
-                if (stored_compacting is not None and current_compacting is not None
-                        and current_compacting != stored_compacting):
-                    rotate = True
-        session_id_to_use = None if rotate else (stored_sid or None)
-        rotation_applied = rotate
     except Exception as exc:  # garde-fou : la décision de session ne bloque jamais l'appel
         log(f"ATTENTION : décision de session ignorée ({exc})")
+        session_id_to_use = None
+        rotation_applied = False
+        stored_compacting = None
+
     full_model, model_short = agent_model(project_root, agent_file)
     start = time.time()
     run_id = build_run_id(start)
@@ -1354,16 +1371,16 @@ def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, 
                               and session_time_compacting is not None)
                           else None)
         rotation_pending = False
-        if not rotation_applied:
-            max_usage = session_max_usage(project_root)
-            # Metriques non exploitables : rotation conservatrice (cf. doc).
-            if pct is None:
-                rotation_pending = True
-            elif pct >= max_usage / 100.0:
-                rotation_pending = True
-            if (compacting_now is not None and stored_compacting is not None
-                    and compacting_now != stored_compacting):
-                rotation_pending = True
+        max_usage = session_max_usage(project_root)
+        # Metriques non exploitables : rotation conservatrice, meme apres une
+        # rotation (la nouvelle session reste a mesurer).
+        if pct is None:
+            rotation_pending = True
+        elif pct >= max_usage / 100.0:
+            rotation_pending = True
+        if (compacting_now is not None and stored_compacting is not None
+                and compacting_now != stored_compacting):
+            rotation_pending = True
         sessions[agent_file] = {
             "session_id": final_sid,
             "created_at": entry.get("created_at") if reuse else _iso_now(),

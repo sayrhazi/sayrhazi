@@ -108,10 +108,11 @@ watcher:
       rotation_pending: false
 ```
 
-Champ `rotation_pending` : quand l'usage atteint le seuil pendant l'exécution
-de l'agent, on marque `rotation_pending: true` sans interrompre. Une fois
-l'agent terminé, la prochaine invocation utilise une nouvelle session et remet
-`rotation_pending: false` avec le nouvel `session_id`.
+Champ `rotation_pending` : après la fin de l'appel, si l'usage atteint le seuil
+ou si les métriques sont indisponibles, on marque `rotation_pending: true`
+sans interrompre l'appel (opencode run est synchrone). La prochaine
+invocation utilise alors une nouvelle session et remet `rotation_pending: false`
+avec le nouvel `session_id`.
 
 ## Ce qui ne change pas
 
