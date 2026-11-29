@@ -1,11 +1,6 @@
-# Sessions OpenCode du watcher — principe et contrat
+# Sessions OpenCode du watcher — contrat actuel
 
-> Document de travail. Aucune implémentation engagée tant que ce document n'est
-> pas validé point par point. Décisions issues des échanges Sayrhazi 2026-11-14.
-
-## Principe non négociable
-
-**OpenCode est l'unique autorité sur les métriques du contexte.** Sayrhazi ne
+OpenCode est l'unique autorité sur les métriques du contexte. Sayrhazi ne
 calcule, ne reconstruit et ne déduit aucune métrique déjà fournie par
 OpenCode. Sayrhazi consomme exclusivement les données exposées par OpenCode
 pour appliquer sa propre politique de rotation des sessions.
@@ -50,26 +45,41 @@ sessions). Sayrhazi les consomme via les fonctions déjà présentes dans
 Sayrhazi compare le résultat au seuil configurable et décide de la rotation.
 watch-work.py exécute la décision.
 
-## Stratégie : anticiper, pas subir
+## Stratégie de rotation
 
-**Seuil initial : 85 %** (configurable via `session.max_usage` dans
-`sayrhazi.yaml`, déjà lu par le watcher historique).
+Seuil initial : 85 % (configurable via `session.max_usage` dans
+`sayrhazi.yaml`). Deux mécanismes indépendants, l'un ou l'autre déclenche
+la rotation :
 
-Deux mécanismes indépendants, l'un ou l'autre déclenche la rotation :
-
-1. **Primaire** : `time_compacting` change chez OpenCode → nouvelle session
+1. Primaire : `time_compacting` change chez OpenCode → nouvelle session
    (compaction détectée, le contexte a été résumé).
-2. **Secondaire** : usage ≥ 85 % → nouvelle session (sécurité, avant que la
+2. Secondaire : usage ≥ 85 % → nouvelle session (sécurité, avant que la
    compaction n'intervienne).
 
-La compaction d'OpenCode devient une information secondaire, non une condition
+La compaction d'OpenCode est une information secondaire, non une condition
 nécessaire à la rotation. Sayrhazi n'attend pas la compaction d'OpenCode pour
 tourner.
+
+## Règle effective de réutilisation
+
+- Une session par (tâche, agent), réutilisée tant qu'elle ne nécessite pas
+  de rotation.
+- Première invocation pour un couple (tâche, agent) : ouverture d'une session
+  neuve (pas de `--session`).
+- Invocations suivantes : réutilisation via `--session <id>` tant que l'usage
+  reste sous le seuil et que `time_compacting` n'a pas changé.
+- Rotation déclenchée après la fin de l'appel (opencode run est synchrone) :
+  le watcher mesure la session à ce moment et marque une rotation en attente
+  si nécessaire ; la prochaine invocation démarre alors une nouvelle session.
+- Un autre agent ou une autre tâche ne récupère jamais cette session.
+- Si les métriques OpenCode sont indisponibles (base inaccessible, fonctions
+  de lecture absentes ou calcul renvoyant `pct=None`), rotation conservatrice :
+  ouverture d'une nouvelle session.
 
 ## Gestion de l'agent en cours de travail
 
 La rotation ne se décide jamais pendant l'exécution (l'agent est synchrone
-via `opencode run`), mais **après** que l'agent a terminé. Deux conditions
+via `opencode run`), mais après que l'agent a terminé. Deux conditions
 cumulatives :
 
 1. L'agent doit avoir terminé (pas dans `running_agents`, pas de
@@ -82,67 +92,26 @@ Si l'agent est encore en cours → on ne touche à rien, même si l'usage dépas
 
 ## Fichier `watcher-state.yaml`
 
+`.opencode/state/watcher-state.yaml` — état des sessions réutilisées par le
+watcher (interne, ignoré par git). Réinitialisé automatiquement quand la
+tâche change.
+
 ```yaml
-# .opencode/state/watcher-state.yaml
-# État des sessions réutilisées par le watcher (interne, ignoré par git).
-# Réinitialisé automatiquement quand la tâche change.
 watcher:
   task_id: "FEATURE-008"
   sessions:
     lawibrahim:
-      session_id: "ses_e25548dc8ffeWzqPhhz7s2wLxq"
+      session_id: "ses_..."
       created_at: "2026-11-14T17:30:12+01:00"
       last_usage_pct: "42 %"
       last_checked: "2026-11-14T17:32:05+01:00"
       rotation_pending: false
-    ali:
-      session_id: "ses_e24cbf9cdffeEBsCrHISy1JBR3"
-      created_at: "2026-11-14T17:30:14+01:00"
-      last_usage_pct: "12 %"
-      last_checked: "2026-11-14T17:32:05+01:00"
-      rotation_pending: false
-    bamse:
-      session_id: "ses_e2666f565ffeJOFh8Mkvca5Ils"
-      created_at: "2026-11-14T17:30:15+01:00"
-      last_usage_pct: "8 %"
-      last_checked: "2026-11-14T17:32:05+01:00"
-      rotation_pending: false
-    hadji:
-      session_id: "ses_f22f4c5efffeId8AhyLrvataac"
-      created_at: "2026-11-14T17:30:16+01:00"
-      last_usage_pct: "3 %"
-      last_checked: "2026-11-14T17:32:05+01:00"
-      rotation_pending: false
-    hifadhui:
-      session_id: "ses_y6ZatCMQ45ffeKZOMomq8YLR0my"
-      created_at: "2026-11-14T17:30:17+01:00"
-      last_usage_pct: "5 %"
-      last_checked: "2026-11-14T17:32:05+01:00"
-      rotation_pending: false
-    zawadi:
-      session_id: "ses_e2523bf5affeNwaDeq5t9hbncH"
-      created_at: "2026-11-14T17:30:18+01:00"
-      last_usage_pct: "0 %"
-      last_checked: "2026-11-14T17:32:05+01:00"
-      rotation_pending: false
 ```
 
-**Champ `rotation_pending`** : quand l'usage atteint 85 % pendant l'exécution de
-l'agent, on marque `rotation_pending: true` sans interrompre. Une fois
+Champ `rotation_pending` : quand l'usage atteint le seuil pendant l'exécution
+de l'agent, on marque `rotation_pending: true` sans interrompre. Une fois
 l'agent terminé, la prochaine invocation utilise une nouvelle session et remet
 `rotation_pending: false` avec le nouvel `session_id`.
-
-## Logique du watcher
-
-1. Démarrage → lire `watcher-state.yaml`.
-2. Si `task_id` ≠ tâche en cours → fichier ignoré (nouvelle tâche = sessions neuves).
-3. Pour chaque agent à déclencher : lire la session stockée → interroger
-   OpenCode (comme le dashboard) → si usage ≥ 85 % ou compaction détectée
-   ou `rotation_pending: true` → nouvelle session + mise à jour du fichier.
-   Sinon → `--session <id>`.
-4. Après l'appel : mettre à jour `last_usage_pct` et `last_checked`.
-5. Si l'agent est en cours de travail → rotation différée au prochain cycle
-   où l'agent est idle.
 
 ## Ce qui ne change pas
 
@@ -150,26 +119,9 @@ Le dashboard, les rapports, les métriques, le principe « mémoire dans les
 rapports » — tout reste comme maintenant. Le fichier n'est qu'un pointeur
 « dernière session connue par agent ».
 
-## Ce qui disparaît
-
-La notion de « lancement », `started_at`, la rotation complexe de `ddfe2c4`.
-Tout devient linéaire : une session par (tâche, agent), réutilisée tant
-qu'OpenCode dit qu'elle n'est pas saturée.
-
-## Fichiers à créer / modifier (non implémenté)
-
-- `watcher-state.yaml` : nouveau fichier d'état (`.opencode/state/`)
-- `watch-work.py` : lire/écrire `watcher-state.yaml`, réutiliser `--session`,
-  lire les métriques via `last_assistant_message` + `message_context_tokens`
-  + `load_model_limits` (déjà dans `sayrhazi-modules.py`)
-- `sayrhazi-modules.py` : import dans `watch-work.py` (déjà possible, même
-  répertoire)
-- `engine/state.py` : ignorer `watcher:` comme clé inconnue (déjà le cas
-  pour `session:`)
-- `docs/` : mise à jour de la documentation de session
-
 ## Statut
 
-**Implémenté et validé (0.17.0).** `watch-work.py` réutilise `--session` par
+Implémenté et validé (0.17.0). `watch-work.py` réutilise `--session` par
 (tâche, agent) avec rotation sur `session.max_usage` (défaut 85 %) ou
-changement de `time_compacting` ; état dans `.opencode/state/watcher-state.yaml`.
+changement de `time_compacting` ; état dans
+`.opencode/state/watcher-state.yaml`.

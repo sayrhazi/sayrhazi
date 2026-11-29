@@ -1232,9 +1232,9 @@ class TestSession(unittest.TestCase):
         spec.loader.exec_module(module)
         return module
 
-    def test_aucune_reprise_de_session(self):
-        # Plus de --session : chaque appel ouvre une session neuve et laisse
-        # OpenCode gerer contexte, cache et compaction.
+    def test_premiere_invocation_sans_session(self):
+        # Premiere invocation pour un couple (tache, agent) : session neuve,
+        # pas de --session, titre deterministe.
         w = self._watcher()
         cmd = w.build_command("hadji", "prompt",
                               "Sayrhazi F-1 hadji 20261015-120000-1a2b", "opencode/m")
@@ -1242,6 +1242,53 @@ class TestSession(unittest.TestCase):
         self.assertIn("--title", cmd)
         self.assertEqual(cmd[:4], ["opencode", "run", "--agent", "hadji"])
         self.assertEqual(cmd[-1], "prompt")
+
+    def test_invocation_suivante_avec_session(self):
+        # Invocation suivante : reutilisation via --session <id>, pas de titre.
+        w = self._watcher()
+        sid = "ses_abc123"
+        cmd = w.build_command("hadji", "prompt",
+                              "Sayrhazi F-1 hadji 20261015-120000-1a2b", "opencode/m",
+                              session_id=sid)
+        self.assertIn("--session", cmd)
+        self.assertEqual(cmd[cmd.index("--session") + 1], sid)
+        self.assertNotIn("--title", cmd)
+        self.assertEqual(cmd[-1], "prompt")
+
+    def test_isolation_session_par_agent(self):
+        # Deux agents distincts ne partagent pas la meme session.
+        w = self._watcher()
+        cmd_a = w.build_command("hadji", "p", "t", "m", session_id="ses_hadji")
+        cmd_b = w.build_command("bamse", "p", "t", "m", session_id="ses_bamse")
+        self.assertNotEqual(cmd_a[cmd_a.index("--session") + 1],
+                            cmd_b[cmd_b.index("--session") + 1])
+        self.assertIn("hadji", cmd_a)
+        self.assertIn("bamse", cmd_b)
+
+    def test_isolation_session_par_tache(self):
+        # Changer de tache change le titre (sessions distinctes).
+        w = self._watcher()
+        t1 = w.session_title("FEATURE-001", "hadji", "20261015-120000-1a2b")
+        t2 = w.session_title("FEATURE-002", "hadji", "20261015-120000-1a2b")
+        self.assertNotEqual(t1, t2)
+        self.assertIn("FEATURE-001", t1)
+        self.assertIn("FEATURE-002", t2)
+
+    def test_watcher_state_reinitialise_si_tache_change(self):
+        import tempfile
+        from pathlib import Path as _Path
+        w = self._watcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _Path(tmp)
+            (root / ".opencode" / "state").mkdir(parents=True)
+            w.write_watcher_state(root, {"task_id": "FEATURE-001",
+                                         "sessions": {"hadji": {"session_id": "ses_x"}}})
+            # meme tache : session conservee
+            st = w.read_watcher_state(root, "FEATURE-001")
+            self.assertEqual(st["sessions"].get("hadji", {}).get("session_id"), "ses_x")
+            # tache differente : reinitialise
+            st2 = w.read_watcher_state(root, "FEATURE-002")
+            self.assertEqual(st2["sessions"], {})
 
     def test_run_id_unique_et_triable(self):
         w = self._watcher()
