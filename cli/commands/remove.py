@@ -4,7 +4,6 @@
 Supprime UNIQUEMENT les fichiers pilotes par le noyau Sayrhazi :
 
   .opencode/sayrhazi-modules.py     briques partagées (module noyau)
-  .opencode/agent_sync.py           synchronisation ~/.opencode/agent (legacy)
   .opencode/sayrhazi-serveur.py     serveur unifié (dashboard + watcher)
   .opencode/watch-work.py            moteur du bouton Marche/Arrêt
   .opencode/services.py              gestionnaire de services
@@ -34,7 +33,6 @@ NUCLEUS_PY = (
     "sayrhazi-serveur.py",
     "watch-work.py",
     "services.py",
-    "agent_sync.py",
     "watch-tui.py",
     "watch-web.py",
 )

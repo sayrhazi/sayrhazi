@@ -20,7 +20,6 @@ import io
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -139,7 +138,7 @@ class WatcherEngine:
             self.usable = usable
             self._stop.clear()
             self._thread = threading.Thread(
-                target=self._loop, args=(config, usable), daemon=True,
+                target=self._loop, args=(config, usable), daemon=False,
                 name="sayrhazi-watcher",
             )
             self._thread.start()
@@ -262,8 +261,9 @@ class OpenCodeServer:
             self.process = subprocess.Popen(
                 ["opencode", "serve", "--hostname", "127.0.0.1", "--port", str(self.port)],
                 cwd=str(self.root),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
                 shell=IS_WINDOWS,
             )
             return True
@@ -3370,42 +3370,13 @@ def main() -> int:
     server = ThreadingHTTPServer(("localhost", args.port), ServerHandler)
     _http_server = server
 
-    # Un seul mecanisme d'arret : un evenement + handler de signal, avec
-    # serve_forever dans un thread dedie. Ctrl+C (SIGINT) ou SIGTERM reveille
-    # le thread principal qui declenche l'arret propre (watcher, OpenCode
-    # Server, verrou). Evite les blocages lies aux threads non-daemon et aux
-    # pipes non draines.
-    _stop_event = threading.Event()
-
-    def _request_shutdown(signum, frame):
-        _stop_event.set()
-        try:
-            server.shutdown()
-        except Exception:
-            pass
-
+    # serve_forever() dans le thread principal : Ctrl+C
+    # delivre directement KeyboardInterrupt depuis la boucle de select() et
+    # declenche l'arret propre ci-dessous (watcher, OpenCode Server, verrou).
     try:
-        signal.signal(signal.SIGINT, _request_shutdown)
-        signal.signal(signal.SIGTERM, _request_shutdown)
-    except (ValueError, OSError):
-        pass
-
-    serve_thread = threading.Thread(
-        target=server.serve_forever, kwargs={"poll_interval": 0.2},
-        daemon=True, name="sayrhazi-http",
-    )
-    serve_thread.start()
-
-    try:
-        _stop_event.wait()
+        server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
-        _stop_event.set()
-        try:
-            server.shutdown()
-        except Exception:
-            pass
-
-    print("\nArrêt du serveur.")
+        print("\nArrêt du serveur.")
 
     try:
         server.server_close()
@@ -3417,7 +3388,6 @@ def main() -> int:
     if opencode_server is not None:
         opencode_server.stop()
 
-    serve_thread.join(timeout=5)
     print("Serveur arrete.")
     return 0
 
