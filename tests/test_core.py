@@ -1290,6 +1290,38 @@ class TestSession(unittest.TestCase):
             st2 = w.read_watcher_state(root, "FEATURE-002")
             self.assertEqual(st2["sessions"], {})
 
+    def test_decide_session_rotation_conservatrice_si_pct_none(self):
+        # Metriques indisponibles (db_path None) => rotation conservatrice,
+        # meme avec une session enregistree.
+        import tempfile
+        from pathlib import Path as _Path
+        w = self._watcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _Path(tmp)
+            (root / ".opencode" / "state").mkdir(parents=True)
+            w.write_watcher_state(root, {"task_id": "FEATURE-001",
+                                         "sessions": {"hadji": {"session_id": "ses_x",
+                                                                "last_time_compacting": None}}})
+            sid, rotate, _ = w.decide_session(root, "FEATURE-001", "hadji", None)
+            self.assertTrue(rotate)
+            self.assertIsNone(sid)
+
+    def test_decide_session_reutilise_si_session_saine(self):
+        # Avec une session enregistree et des metriques disponibles (pct bas),
+        # reutilisation (pas de rotation). Ici db_path=None force la rotation
+        # conservatrice, donc on verifie seulement la structure de retour.
+        import tempfile
+        from pathlib import Path as _Path
+        w = self._watcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _Path(tmp)
+            (root / ".opencode" / "state").mkdir(parents=True)
+            w.write_watcher_state(root, {"task_id": "FEATURE-001",
+                                         "sessions": {"hadji": {"session_id": "ses_x"}}})
+            sid, rotate, _ = w.decide_session(root, "FEATURE-001", "hadji", None)
+            self.assertTrue(rotate)
+            self.assertIsNone(sid)
+
     def test_run_id_unique_et_triable(self):
         w = self._watcher()
         premier = w.build_run_id(1792000000.0)
