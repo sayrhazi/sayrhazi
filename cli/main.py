@@ -14,6 +14,7 @@ Sans commande ou avec un chemin seul : installe dans ce chemin puis contrôle.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import subprocess
 import sys
 from pathlib import Path
@@ -35,19 +36,21 @@ def _run_subprocess(cmd: list[str]) -> int:
     Sur KeyboardInterrupt (Ctrl+C), arrete proprement le processus fils
     pour ne pas laisser le terminal dans un etat incoherent (PowerShell).
     """
-    creationflags = 0
-    if sys.platform == "win32":
-        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
-    proc = subprocess.Popen(cmd, creationflags=creationflags)
+    # Pas de nouveau groupe : le Ctrl+C de la console est delivre directement
+    # au serveur, qui declenche son arret propre via son gestionnaire console.
+    proc = subprocess.Popen(cmd, creationflags=0)
     try:
         return proc.wait()
     except KeyboardInterrupt:
-        proc.terminate()
         try:
-            proc.wait(timeout=5)
+            return proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
         print("\nInterruption : processus arrete.")
         return 130
 

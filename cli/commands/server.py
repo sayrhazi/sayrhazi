@@ -76,13 +76,17 @@ def main() -> int:
                 return ret
             time.sleep(0.1)
     except KeyboardInterrupt:
-        print("\nInterruption : envoi du signal d'arret au serveur...")
-        proc.terminate()
+        # Le serveur gere lui-meme le Ctrl+C ; on attend sa sortie propre.
         try:
-            proc.wait(timeout=10)
+            return proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        print("\nInterruption : serveur arrete.")
         return 1
     return proc.returncode if proc.returncode is not None else 0
 

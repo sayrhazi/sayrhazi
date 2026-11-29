@@ -1646,20 +1646,15 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
 
     log("En attente... (Ctrl+C pour arrêter)")
     last_touch = start
-    try:
-        while True:
-            if args.timeout and (time.time() - start) > args.timeout:
-                log("Timeout atteint, arrêt.")
-                return 1
-            one_cycle()
-            if time.time() - last_touch >= 60:
-                touch_lock(root)
-                last_touch = time.time()
-            time.sleep(POLL_INTERVAL_SECONDS)
-    except KeyboardInterrupt:
-        write_clean_stop(root)
-        log("Arrêt (Ctrl+C).")
-        return 0
+    while True:
+        if args.timeout and (time.time() - start) > args.timeout:
+            log("Timeout atteint, arrêt.")
+            return 1
+        one_cycle()
+        if time.time() - last_touch >= 60:
+            touch_lock(root)
+            last_touch = time.time()
+        time.sleep(POLL_INTERVAL_SECONDS)
 
 
 def run_legacy(root: Path, args, report_file: Path) -> int:
@@ -1687,24 +1682,19 @@ def run_legacy(root: Path, args, report_file: Path) -> int:
 
     log("En attente... (Ctrl+C pour arrêter)")
     last_hash_seen: Optional[str] = None
-    try:
-        while True:
-            if args.timeout and (time.time() - start) > args.timeout:
-                log("Timeout atteint, arrêt.")
-                return 1
-            current = file_hash(report_file)
-            if current != last_hash_seen:
-                last_hash_seen = current
-                if one_pass():
-                    log("En attente d'une autre tâche... (Ctrl+C pour arrêter)")
-            if time.time() - last_touch >= 60:
-                touch_lock(root)
-                last_touch = time.time()
-            time.sleep(POLL_INTERVAL_SECONDS)
-    except KeyboardInterrupt:
-        write_clean_stop(root)
-        log("Arrêt (Ctrl+C).")
-        return 0
+    while True:
+        if args.timeout and (time.time() - start) > args.timeout:
+            log("Timeout atteint, arrêt.")
+            return 1
+        current = file_hash(report_file)
+        if current != last_hash_seen:
+            last_hash_seen = current
+            if one_pass():
+                log("En attente d'une autre tâche... (Ctrl+C pour arrêter)")
+        if time.time() - last_touch >= 60:
+            touch_lock(root)
+            last_touch = time.time()
+        time.sleep(POLL_INTERVAL_SECONDS)
 
 
 if __name__ == "__main__":
