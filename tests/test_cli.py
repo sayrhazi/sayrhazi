@@ -30,9 +30,9 @@ class TestCli(unittest.TestCase):
             r = subprocess.run(MAIN + ["remove", "--project", tmp], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("Simulation", r.stdout)
-            # noyau installs ? agent copies ?
-            self.assertTrue((Path(tmp) / ".opencode" / "sayrhazi-serveur.py").is_file())
-            self.assertTrue((Path(tmp) / ".opencode" / "static").is_dir())
+            # noyau installe : runtime/dashboard ne sont plus copies dans le projet
+            self.assertFalse((Path(tmp) / ".opencode" / "sayrhazi-serveur.py").exists())
+            self.assertFalse((Path(tmp) / ".opencode" / "static").exists())
             r = subprocess.run(MAIN + ["remove", "--project", tmp, "--yes"], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             # Sayrhazi noyau retire

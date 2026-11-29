@@ -1,4 +1,10 @@
-﻿## 0.17.1 - 2026-11-28
+## 0.17.2 - 2026-11-28
+
+- Noyau runtime léger : `watch-work.py`, `services.py`, `sayrhazi-modules.py`, `sayrhazi-serveur.py`, `agent_sync.py` et `static/` ne sont plus copiés dans `.opencode/` ; le serveur et le watcher sont lancés depuis le noyau installé (`sayrhazi server`). `.opencode/` ne garde que la config et les traces du projet.
+- Nouvelle commande `sayrhazi upgrade` (machine) pour mettre à jour le noyau via npm ; `sayrhazi update` reste par projet. Annonce non bloquante d'une nouvelle version (cache machine 24 h).
+- `.opencode/.gitignore` géré (entrées OpenCode + `state/`, `backup/`, `__pycache__/`, `*.pyc`), idempotent.
+
+## 0.17.1 - 2026-11-28
 
 - Fix `checker`/`tunda` : `controls: {review: OK, ...}` est désormais lu comme un mapping ; une valeur `controls` invalide est signalée sans faire échouer la validation.
 - Config : `agents.designer` et `agents.builder` sont retirés au profit de `agents.builder-front` / `agents.builder-back`. Update/install migrent les anciennes clés avec backup, en reprenant la valeur de `designer` pour `builder-front`.

@@ -2145,7 +2145,7 @@ class TestInstallerCopieLesFichiersDuDashboard(unittest.TestCase):
     neuf (seul `sayrhazi update` les copiait).
     """
 
-    def test_installation_copie_serveur_et_statique(self):
+    def test_installation_ne_copie_pas_le_runtime_dashboard(self):
         import importlib.util
 
         spec = importlib.util.spec_from_file_location(
@@ -2157,14 +2157,10 @@ class TestInstallerCopieLesFichiersDuDashboard(unittest.TestCase):
             projet = Path(tmp)
             installer.install_project(projet, ROOT)
             opencode = projet / ".opencode"
-            self.assertTrue((opencode / "sayrhazi-serveur.py").is_file())
-            self.assertTrue((opencode / "sayrhazi-modules.py").is_file())
-            self.assertTrue((opencode / "watch-work.py").is_file())
-            self.assertTrue((opencode / "services.py").is_file())
-            static = opencode / "static"
-            self.assertTrue(static.is_dir())
-            for nom in ("index.html", "style.css", "sayrhazi-server.js"):
-                self.assertTrue((static / nom).is_file(), nom)
+            for name in ("sayrhazi-serveur.py", "sayrhazi-modules.py", "watch-work.py",
+                         "services.py", "agent_sync.py"):
+                self.assertFalse((opencode / name).exists(), name)
+            self.assertFalse((opencode / "static").exists())
 
     def test_installation_ne_supprime_pas_les_rapports(self):
         """L'installateur ne touche jamais aux rapports ni à l'historique."""

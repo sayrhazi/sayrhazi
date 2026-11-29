@@ -10,7 +10,7 @@
 ║    \___ \ / _` | | | | '__| '_ \ / _` |_  / | |   ║
 ║     ___) | (_| | |_| | |  | | | | (_| |/ /__| |   ║
 ║    |____/ \__,_|\__, |_|  |_| |_|\__,_/_____|_|   ║
-║                 |___/  v0.17.1 - sayrhazi         ║
+║                 |___/  v0.17.2 - sayrhazi         ║
 ║                                                   ║
 ╚═══════════════════════════════════════════════════╝
 ```
@@ -110,7 +110,7 @@ Sayrhazi/      # noyau : core, runtimes/opencode, engine, cli, tests, docs
 MonProjet/     # projet : code + .opencode/ + AGENTS.md
 ```
 
-Chaque projet possède sa propre copie de `.opencode/agent/` (`sayrhazi.yaml`, `workflow.yaml`, `opencode.json`, `watch-work.py`, `resume/`, `history/`, `features/`, `state/` local à ignorer par git). `.opencode/workflow.yaml` décrit le parcours déclaratif (étapes `buildback`, `buildfront`, `review`, `security`, `visual_qa`, `rework`, `rework_qa` ; déclencheurs et conditions) : la construction reste orchestrée par l'humain, les transitions de review, sécurité, QA et reprise sont automatiques. Les rapports et historiques ne sont jamais partagés entre projets. Les agents ne supposent jamais le nom du projet : ils lisent `.opencode/sayrhazi.yaml`.
+Chaque projet possède sa propre copie de `.opencode/agent/` (`sayrhazi.yaml`, `workflow.yaml`, `opencode.json`, `resume/`, `history/`, `features/`, `state/` local à ignorer par git). Le runtime (watcher, serveur, dashboard) est servi depuis le noyau Sayrhazi installé. `.opencode/workflow.yaml` décrit le parcours déclaratif (étapes `buildback`, `buildfront`, `review`, `security`, `visual_qa`, `rework`, `rework_qa` ; déclencheurs et conditions) : la construction reste orchestrée par l'humain, les transitions de review, sécurité, QA et reprise sont automatiques. Les rapports et historiques ne sont jamais partagés entre projets. Les agents ne supposent jamais le nom du projet : ils lisent `.opencode/sayrhazi.yaml`.
 
 Par défaut, `opencode.json` demande `question` et `external_directory` en mode `ask` (modals natives d'OpenCode) ; `sayrhazi update` ajoute ces clés si elles sont absentes (sans écraser les vôtres) et crée `opencode.json` selon le template du noyau.
 
@@ -146,13 +146,14 @@ Les crochets indiquent un argument optionnel : sans argument, la commande vise l
 
 | Commande | Usage | Effet |
 |---|---|---|
-| `sayrhazi [chemin]` | installe + contrôle | Agents + watcher recopiés, config créée si absente, état préservé |
+| `sayrhazi [chemin]` | installe + contrôle | Agents recopiés, config créée si absente, état préservé |
 | `sayrhazi check [chemin]` | diagnostic rapide | Vérifie que Sayrhazi est initialisé dans le projet (agents, dossiers, config) |
 | `sayrhazi tunda [chemin]` | diagnostic détaillé | Checklist : structure, 6 agents, 0 `A_COMPLETER`, schéma, contrats des rapports + `workflow.yaml` (signalés, jamais bloquants), version vs noyau (exit 0/1/2) |
-| `sayrhazi update [chemin]` | mise à jour | Agents + watcher recopiés, migration douce + backup (sayrhazi.yaml et opencode.json), version alignée, check relancé |
+| `sayrhazi update [chemin]` | mise à jour | Agents recopiés, migration douce + backup (sayrhazi.yaml et opencode.json), nettoyage de l'ancien runtime copié, version alignée, check relancé |
+| `sayrhazi upgrade` | mise à jour noyau | Met à jour le noyau Sayrhazi installé via npm (machine), puis aligner les projets avec `sayrhazi update` |
 | `sayrhazi info [chemin]` | renseigne | Banner + versions noyau/installé, agents présents, rapports (lecture seule) |
 | `sayrhazi remove [chemin] [--yes]` | retire prudemment | Simulation puis confirmation ; fichiers noyau seuls, jamais config/rapports/historique |
-| `sayrhazi server [--port N] [--root chemin]` | dashboard web | Lance `.opencode/sayrhazi-serveur.py` : http://localhost:8363 par défaut (dashboard + conversations avec les agents) |
+| `sayrhazi server [--port N] [--root chemin]` | dashboard web | Lance le serveur depuis le noyau installé : http://localhost:8363 par défaut (dashboard + conversations avec les agents) |
 | `sayrhazi --version` | version | Affiche la version du noyau |
 
 ## Zawadi et Playwright (optionnel)
