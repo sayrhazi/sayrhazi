@@ -1,6 +1,6 @@
 {
   "name": "sayrhazi",
-  "version": "0.17.2",
+  "version": "0.17.3",
   "description": "Workflow multi-agents portable",
   "repository": {
     "type": "git",
@@ -10,7 +10,6 @@
     "sayrhazi": "bin/sayrhazi.js"
   },
   "scripts": {
-    "postinstall": "node ./bin/check-env.js",
     "prepack": "node ./bin/clean-pycache.js",
     "clean": "node ./bin/clean-pycache.js"
   },

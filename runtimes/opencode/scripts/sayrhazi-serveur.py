@@ -19,7 +19,9 @@ import importlib
 import io
 import json
 import os
+import ctypes
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -138,7 +140,7 @@ class WatcherEngine:
             self.usable = usable
             self._stop.clear()
             self._thread = threading.Thread(
-                target=self._loop, args=(config, usable), daemon=False,
+                target=self._loop, args=(config, usable), daemon=True,
                 name="sayrhazi-watcher",
             )
             self._thread.start()
@@ -261,9 +263,8 @@ class OpenCodeServer:
             self.process = subprocess.Popen(
                 ["opencode", "serve", "--hostname", "127.0.0.1", "--port", str(self.port)],
                 cwd=str(self.root),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 shell=IS_WINDOWS,
             )
             return True
@@ -272,15 +273,30 @@ class OpenCodeServer:
 
     def stop(self) -> None:
         if self.process is not None:
+            proc = self.process
+            self.process = None
             try:
-                self.process.terminate()
-                self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
+                if IS_WINDOWS:
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                else:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=5)
             except Exception:
                 pass
-            self.process = None
 
     def _request(self, method: str, path: str, data: Optional[dict] = None,
                  timeout: int = 120) -> tuple[int, Optional[dict]]:
@@ -3370,13 +3386,69 @@ def main() -> int:
     server = ThreadingHTTPServer(("localhost", args.port), ServerHandler)
     _http_server = server
 
-    # serve_forever() dans le thread principal : Ctrl+C
-    # delivre directement KeyboardInterrupt depuis la boucle de select() et
-    # declenche l'arret propre ci-dessous (watcher, OpenCode Server, verrou).
+    # Un seul mécanisme d'arrêt : un événement + handler de signal, avec
+    # serve_forever dans un thread dédié. Ctrl+C (SIGINT) ou SIGTERM réveille
+    # le thread principal qui déclenche l'arrêt propre (watcher, OpenCode
+    # Server, verrou). Évite les blocages liés aux threads non-daemon et aux
+    # pipes non drainés.
+    _stop_event = threading.Event()
+
+    def _request_shutdown(signum, frame):
+        _stop_event.set()
+        try:
+            server.shutdown()
+        except Exception:
+            pass
+
     try:
-        server.serve_forever(poll_interval=0.2)
+        signal.signal(signal.SIGINT, _request_shutdown)
+        signal.signal(signal.SIGTERM, _request_shutdown)
+        if hasattr(signal, "SIGBREAK"):
+            signal.signal(signal.SIGBREAK, _request_shutdown)
+    except (ValueError, OSError):
+        pass
+
+    # Gestionnaire de controle console Windows : permet l'arret propre sur
+    # fermeture de console / Ctrl+Break meme si le processus est isole dans
+    # son propre groupe (creationflags CREATE_NEW_PROCESS_GROUP).
+    if IS_WINDOWS:
+        try:
+            _CTRL_C_EVENT = 0
+            _CTRL_BREAK_EVENT = 1
+            _CTRL_CLOSE_EVENT = 2
+            _CTRL_LOGOFF_EVENT = 5
+            _CTRL_SHUTDOWN_EVENT = 6
+
+            def _console_ctrl_handler(ctrl_type):
+                if ctrl_type in (_CTRL_C_EVENT, _CTRL_BREAK_EVENT,
+                                 _CTRL_CLOSE_EVENT, _CTRL_LOGOFF_EVENT,
+                                 _CTRL_SHUTDOWN_EVENT):
+                    _request_shutdown(signal.SIGTERM, None)
+                    return True
+                return False
+
+            _handler_proto = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+            _handler_func = _handler_proto(_console_ctrl_handler)
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(_handler_func, True)
+        except Exception:
+            pass
+
+    serve_thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.2},
+        daemon=True, name="sayrhazi-http",
+    )
+    serve_thread.start()
+
+    try:
+        _stop_event.wait()
     except KeyboardInterrupt:
-        print("\nArrêt du serveur.")
+        _stop_event.set()
+        try:
+            server.shutdown()
+        except Exception:
+            pass
+
+    print("\nArrêt du serveur.")
 
     try:
         server.server_close()
@@ -3388,6 +3460,7 @@ def main() -> int:
     if opencode_server is not None:
         opencode_server.stop()
 
+    serve_thread.join(timeout=5)
     print("Serveur arrete.")
     return 0
 

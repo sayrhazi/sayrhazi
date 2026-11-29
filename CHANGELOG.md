@@ -1,3 +1,10 @@
+## 0.17.3 - 2026-11-28
+
+- Suppression du hook `postinstall` (vérification d'environnement) : évite l'avertissement npm `allowScripts` lors de `npm install -g sayrhazi`. Le lanceur `bin/sayrhazi.js` signale déjà l'absence de Python ; `node bin/check-env.js` reste disponible manuellement.
+- Fix Ctrl+C sur `sayrhazi server` : le thread watcher est désormais daemon (il ne bloque plus la sortie du processus) et les sorties d'`opencode serve` passent en DEVNULL (évite le blocage des pipes). L'arrêt redevient fiable.
+- `sayrhazi remove` retire aussi `agent_sync.py` (résidu legacy).
+- `watch-work.py` : retrait de la gestion Ctrl+C dans la boucle (le serveur est désormais le seul point de contrôle) ; conservation d'un arrêt propre minimal en standalone.
+
 ## 0.17.2 - 2026-11-28
 
 - Noyau runtime léger : `watch-work.py`, `services.py`, `sayrhazi-modules.py`, `sayrhazi-serveur.py`, `agent_sync.py` et `static/` ne sont plus copiés dans `.opencode/` ; le serveur et le watcher sont lancés depuis le noyau installé (`sayrhazi server`). `.opencode/` ne garde que la config et les traces du projet.

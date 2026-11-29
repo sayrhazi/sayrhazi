@@ -33,6 +33,7 @@ NUCLEUS_PY = (
     "sayrhazi-serveur.py",
     "watch-work.py",
     "services.py",
+    "agent_sync.py",
     "watch-tui.py",
     "watch-web.py",
 )

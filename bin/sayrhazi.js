@@ -21,6 +21,7 @@ child.on("exit", (code) => {
   process.exit(code === null || code === undefined ? 1 : code);
 });
 
-// Transmettre les signaux au processus enfant
-process.on("SIGINT", () => child.kill("SIGINT"));
+// Le processus Python gere lui-meme le Ctrl+C de la console (arret propre).
+// Ne pas tuer l'enfant ici, sinon l'arret propre est court-circuite.
+process.on("SIGINT", () => {});
 process.on("SIGTERM", () => child.kill("SIGTERM"));
