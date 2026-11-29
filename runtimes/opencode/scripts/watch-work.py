@@ -1356,7 +1356,10 @@ def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, 
         rotation_pending = False
         if not rotation_applied:
             max_usage = session_max_usage(project_root)
-            if pct is not None and pct >= max_usage / 100.0:
+            # Metriques non exploitables : rotation conservatrice (cf. doc).
+            if pct is None:
+                rotation_pending = True
+            elif pct >= max_usage / 100.0:
                 rotation_pending = True
             if (compacting_now is not None and stored_compacting is not None
                     and compacting_now != stored_compacting):
