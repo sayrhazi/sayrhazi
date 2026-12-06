@@ -5,7 +5,7 @@
  */
 
 let currentData = null;
-let intervalSeconds = 2;
+let intervalSeconds = 1;
 let selectedAgent = null;
 let selectedChatAgent = null;
 let currentSessionId = null;
@@ -137,7 +137,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   const script = document.querySelector('script[src*="sayrhazi-server"]');
   if (script && script.dataset.interval) {
-    intervalSeconds = parseInt(script.dataset.interval, 10) || 2;
+    intervalSeconds = parseInt(script.dataset.interval, 10) || 1;
   }
 
   initNavigation();
@@ -338,6 +338,22 @@ function renderDashboard(data) {
   document.getElementById("page-title").textContent = hasTask ? "Sayrhazi - " + data.task_id : "Sayrhazi";
   document.getElementById("status-badge").textContent = data.status;
   document.getElementById("watcher-status").textContent = data.watcher;
+  var runningEl = document.getElementById("running-agents");
+  if (runningEl) {
+    var runningList = Array.isArray(data.running) ? data.running : [];
+    runningEl.textContent = runningList.length ? ("en cours: " + runningList.join(", ")) : "aucun agent en cours";
+    runningEl.className = "badge " + (runningList.length ? "bg-warning" : "bg-secondary");
+  }
+  // Bandeau quota
+  var quotaBadge = document.getElementById("quota-badge");
+  if (quotaBadge) {
+    if (data.quota_hit) {
+      quotaBadge.hidden = false;
+      quotaBadge.textContent = "QUOTA atteint" + (data.quota_agent ? (" - " + data.quota_agent) : "");
+    } else {
+      quotaBadge.hidden = true;
+    }
+  }
 
   // Cartes récapitulatives
   document.getElementById("card-scope").textContent = data.scope;
@@ -520,6 +536,7 @@ function showChat(agentFile) {
     selectedChatAgent = agentFile;
     sessionStorage.setItem('sayrhazi_selected_chat_agent', agentFile);
     currentSessionId = null;
+    selectedModel = null;
   }
   updateUsageRing(0);
 
@@ -527,8 +544,9 @@ function showChat(agentFile) {
   const statusEl = document.getElementById("chat-agent-status");
   updateChatHeaderTitle();
   if (statusEl) {
-    statusEl.textContent = "en ligne";
-    statusEl.className = "badge bg-success";
+    var isRunning = currentData && Array.isArray(currentData.running) && currentData.running.indexOf(agentFile) >= 0;
+    statusEl.textContent = isRunning ? "en cours (watcher)" : "en ligne";
+    statusEl.className = "badge " + (isRunning ? "bg-warning" : "bg-success");
   }
 
   // Afficher le bouton Voir rapport
@@ -684,10 +702,25 @@ function hideAgentWorkingIndicator() {
 let agentErrorState = null; // { mode: 'retry'|'final', message, statusCode, attempt, next, name, responseBody }
 let agentErrorCountdownTimer = null;
 
+function formatRetryDelaySeconds(seconds) {
+  var remain = Math.max(0, Math.round(Number(seconds) || 0));
+  if (remain <= 0) return "retrying…";
+  var days = Math.floor(remain / 86400);
+  var hours = Math.floor((remain % 86400) / 3600);
+  var minutes = Math.floor((remain % 3600) / 60);
+  var secs = remain % 60;
+  var parts = [];
+  if (days) parts.push(days + "d");
+  if (hours) parts.push(hours + "h");
+  if (minutes) parts.push(minutes + "m");
+  if (secs || !parts.length) parts.push(secs + "s");
+  return "retrying in " + parts.join(" ");
+}
+
 function formatAgentErrorCountdown() {
   if (!agentErrorState || agentErrorState.mode !== "retry") return "";
   var remain = Math.max(0, Math.round((Number(agentErrorState.next || 0) - Date.now()) / 1000));
-  return remain > 0 ? ("retrying in " + remain + "s") : "retrying…";
+  return formatRetryDelaySeconds(remain);
 }
 
 function renderAgentErrorBanner() {
@@ -716,6 +749,8 @@ function renderAgentErrorBanner() {
     }
   }
   if (info) info.hidden = agentErrorState.mode !== "final";
+  setSendButtonState("stop");
+  setStopClickable(currentSessionId, true);
 }
 
 function cancelAgentErrorTimers() {
@@ -767,7 +802,6 @@ function showAgentFinalBanner(err) {
     isRetryable: !!data.isRetryable,
   };
   hideAgentWorkingIndicator();
-  setSendButtonState("send");
   renderAgentErrorBanner();
 }
 
@@ -2271,20 +2305,21 @@ function applyRevertVisual(anchorEl, text, messageId, diffFiles, filesLoading) {
   }
   // Restaurer les attachments (images/items via « + ») du message reverté.
   var revertMsg = remoteMessages && remoteMessages[messageId] ? remoteMessages[messageId] : null;
-  var revertItems = revertMsg && Array.isArray(revertMsg.items) ? revertMsg.items : [];
+  var revertItems = revertMsg && Array.isArray(revertMsg.items) ? revertMsg.items : (Array.isArray(anchorEl.__liveItems) ? anchorEl.__liveItems : []);
   var restored = [];
   revertItems.forEach(function (it) {
     if (it && (it.kind === "tool") && (String(it.tool || "").toUpperCase() === "FILE" || it.url || it.mime)) {
       var sp = String(it.source_path || "");
       var isMentionFile = sp && sp.indexOf("data:") !== 0 && sp.indexOf("http") !== 0;
       if (isMentionFile && !it.directory) return;
-      restored.push({
-        url: it.url,
-        filename: it.file || it.filename || "fichier",
-        mime: it.mime || "text/plain",
-        size: it.size,
-        directory: !!it.directory,
-      });
+        restored.push({
+          url: it.url,
+          filename: it.file || it.filename || "fichier",
+          mime: it.mime || "text/plain",
+          size: it.size,
+          directory: !!it.directory,
+          source_path: it.source_path || "",
+        });
     }
   });
   composerAttachments = restored;
@@ -2320,6 +2355,7 @@ function clearComposer() {
   input.style.height = input.scrollHeight + "px";
   renderMentionHighlight();
   closeAutocomplete();
+  clearComposerAttachments();
   updateSendButtonAvailability();
 }
 
@@ -2701,6 +2737,8 @@ async function loadSessionMessages(sessionId, sessionTitle) {
       closeAutocomplete();
     }
     restoreComposerAttachments(sessionId);
+    selectedModel = readModelStash(sessionId);
+    refreshComposerModel();
     updateSendButtonAvailability();
   }
   // Rouvrir (ou ouvrir) une discussion : on relit en bas (dernier message).
@@ -2822,6 +2860,7 @@ async function loadSessionMessages(sessionId, sessionTitle) {
             mime: it.mime || "text/plain",
             size: it.size,
             directory: !!it.directory,
+            source_path: it.source_path || "",
           });
         }
       });
@@ -2910,6 +2949,8 @@ async function startNewSession() {
     if (data.ok && data.session_id) {
       stashComposerAttachments(currentSessionId);
       currentSessionId = data.session_id;
+      selectedModel = null;
+      refreshComposerModel();
       updateUsageRing(0);
       pendingRevert = null;
       composerAttachments = [];
@@ -3004,6 +3045,26 @@ function injectInterruptionFooter(sessionId) {
   scrollChatToBottom();
 }
 
+function buildAttachmentsForSend(attachments) {
+  var list = Array.isArray(attachments) ? attachments : [];
+  return list.map(function (a) {
+    var filename = a.filename || a.file || "fichier";
+    var mention = "@" + filename;
+    var out = {
+      filename: filename,
+      mention: mention,
+      directory: !!a.directory
+    };
+    if (a.url) out.url = a.url;
+    if (a.mime) out.mime = a.mime;
+    if (a.path) out.path = a.path;
+    if (a.source_path) out.source_path = a.source_path;
+    return out;
+  }).filter(function (a) {
+    return !!(a.url || a.path || a.source_path);
+  });
+}
+
 async function sendChatMessage() {
   const input = document.getElementById("chat-message-input");
   const text = (input.value || "").trim();
@@ -3024,18 +3085,20 @@ async function sendChatMessage() {
   const btn = document.getElementById("chat-send-btn");
   if (btn) btn.disabled = true;
 
-  // Afficher le message utilisateur immédiatement (les items joints via « + »
-  // sont insérés tels quels dans la bulle, comme les mentions via « @ », pour
-  // qu'ils persistent dans le chat et que l'agent puisse les lire).
-  var joinedMentions = (Array.isArray(composerAttachments) ? composerAttachments : [])
-    .filter(function (a) { return !isImageAttachment(a); })
-    .map(function (a) { return "@" + (a.filename || "fichier"); });
+  // Afficher le message utilisateur immédiatement. Les mentions et pièces
+  // jointes restent des références textuelles (@fichier) : on n'insère
+  // jamais le contenu de l'item dans la bulle, ni dans le message envoyé.
   var liveText = text;
-  if (joinedMentions.length) {
-    liveText = (liveText ? liveText + " " : "") + joinedMentions.join(" ");
-  }
   var liveItems = (Array.isArray(composerAttachments) ? composerAttachments : []).map(function (a) {
-    return { kind: "tool", tool: "FILE", file: a.filename || "fichier", url: a.url, mime: a.mime, size: a.size, directory: !!a.directory };
+    var filename = a.filename || a.file || "fichier";
+    return {
+      kind: "tool",
+      tool: "FILE",
+      file: filename,
+      filename: filename,
+      directory: !!a.directory,
+      size: a.size
+    };
   });
   appendChatMessage("user", liveText, new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), false, false, null, false, null, null, null, null, null, null, null, null, null, liveItems);
   input.value = "";
@@ -3074,32 +3137,23 @@ async function sendChatMessage() {
     }
   }
 
+  // La fiche a pu changer depuis l'ouverture : relire le modèle avant
+  // d'envoyer pour que le box affiche (et transmette) la valeur à jour.
+  await refreshComposerModel();
+
   try {
     var modelForSend = composerModelForSend();
-    var mentionAttachments = buildMentionAttachments(text);
-    // Mentions d'un même chemin dupliqué dédupliquées avant l'envoi.
-    var seenAttach = {};
-    mentionAttachments = mentionAttachments.filter(function (a) {
-      if (!a || !a.path) return false;
-      if (seenAttach[a.path]) return false;
-      seenAttach[a.path] = true;
-      return true;
-    });
-    // Pièces jointes uploadées via le bouton « + » (Fichiers / Répertoires) —
-    // mentionne simplement par basename pour l'audio/image/PDF.
-    var uploadedAttachments = composerAttachments.map(function (a) {
-      var mention = "@" + (a.filename || "fichier");
-      return { url: a.url, filename: a.filename, mime: a.mime, mention: mention };
-    });
+    // Aucun contenu de fichier/dossier n'est inséré dans la bulle : les
+    // pièces jointes sont des références ; le contenu reste filtré.
+    var attachmentsForSend = buildAttachmentsForSend(composerAttachments);
     composerAttachments = [];
     renderComposerAttachments();
     var payload = { message: liveText, agent: selectedChatAgent };
+    if (attachmentsForSend.length) payload.attachments = attachmentsForSend;
     if (modelForSend) {
       payload.model = { providerID: modelForSend.providerID, modelID: modelForSend.modelID };
       if (modelForSend.variant) payload.variant = modelForSend.variant;
     }
-    var allAttachments = mentionAttachments.concat(uploadedAttachments);
-    if (allAttachments.length) payload.attachments = allAttachments;
     const response = await fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/prompt_async", {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -4062,8 +4116,8 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
   if (items && items.length && role === "agent") {
     div.className = "chat-message agent";
     div.innerHTML = renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider);
-    wireAgentBlock(div);
     container.appendChild(div);
+    wireAgentBlock(div);
     scrollChatToBottom();
     return;
   }
@@ -4210,6 +4264,7 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
   var isWatchWorkUser = (role === "user" && text && String(text).indexOf("Sayrhazi task ") !== -1);
   div.className = "chat-message " + role + (metricsOnly ? " metrics-only" : "") + (isWatchWorkUser ? " watch-work" : "");
   if (messageId) div.dataset.messageId = messageId;
+  if (role === "user") div.__liveItems = Array.isArray(items) ? items.slice() : [];
 
   // Images jointes via « + » : miniature au-dessus de la bulle utilisateur.
   if (role === "user" && Array.isArray(items)) {
@@ -4621,6 +4676,7 @@ function setSendButtonState(mode) {
     btn.textContent = "\u25A0";
     btn.title = "Réponse de l'agent en cours...";
     btn.setAttribute("aria-label", "Réponse de l'agent en cours");
+    btn.disabled = false;
   } else {
     btn.classList.remove("stop");
     btn.textContent = "\u2191";
@@ -4831,19 +4887,34 @@ function closeAttachPanelOnClickOutside(e) {
   }
 }
 
-/* Modèle dans le composer : le modèle de l'agent (défaut) ou celui choisi
-   dans la modal « Sélectionner un modèle » (listes la catalogue OpenCode). */
-let agentDefaultModel = null;   // {providerID, modelID, name, providerName, free} - défaut agent
-let selectedModel = null;       // même forme - choix explicite (priorité à l'affichage et à l'envoi)
+/* Modèle dans le composer : même résolution que la TUI OpenCode.
+   Le serveur applique la règle « la modification la plus récente gagne » :
+   fiche éditée après la dernière activité de la discussion > dernier message
+   utilisateur > modèle de session > fiche. Le choix explicite du box est
+   mémorisé par session, pour la version de fiche où il a été fait, et
+   enregistré dans la session OpenCode. */
+let agentDefaultModel = null;   // {providerID, modelID, name, providerName, free, source} - résolu
+let selectedModel = null;       // même forme - choix explicite pour la session ouverte
+let agentFicheModel = null;     // fiche courante de l'agent (réponse /api/chat/current-model)
 
 const MODEL_STASH_KEY = "sayrhazi.model";
 const MODEL_RECENT_KEY = "sayrhazi.model.recent";
 
-function readModelStash() {
-  try { return JSON.parse(sessionStorage.getItem(MODEL_STASH_KEY) || "null"); } catch (e) { return null; }
+function modelKey(m) {
+  return m && m.providerID && m.modelID ? m.providerID + "/" + m.modelID : "";
 }
-function writeModelStash(sel) {
-  try { sessionStorage.setItem(MODEL_STASH_KEY, JSON.stringify(sel)); } catch (e) { /* ignore */ }
+
+function modelStashKey(sessionId) {
+  return MODEL_STASH_KEY + "." + (sessionId || "default");
+}
+function readModelStash(sessionId) {
+  try { return JSON.parse(sessionStorage.getItem(modelStashKey(sessionId)) || "null"); } catch (e) { return null; }
+}
+function writeModelStash(sessionId, sel) {
+  try {
+    if (sel) sessionStorage.setItem(modelStashKey(sessionId), JSON.stringify(sel));
+    else sessionStorage.removeItem(modelStashKey(sessionId));
+  } catch (e) { /* ignore */ }
 }
 function readModelRecent() {
   try {
@@ -4891,32 +4962,58 @@ function renderComposerModel() {
   if (!html) html = '<span class="chat-composer-model-name">Modèle par défaut</span>';
   el.innerHTML = html;
   el.title = m
-    ? "Modèle et fournisseur de l'agent - cliquer pour changer"
+    ? "Modèle de la discussion - cliquer pour changer"
     : "Catalogue indisponible - cliquer pour réessayer";
 }
 
-// Rafraîchit le modèle affiché (agent courant) et la modal si elle doit
-// rester cohérente - idempotent, sans effet de bord sur l'envoi.
+// Rafraîchit le modèle affiché pour l'agent et la discussion ouverts.
+// La résolution vient du serveur (même ordre que la TUI). Idempotent ; un
+// résultat arrivé après un changement d'agent/discussion est ignoré.
 async function refreshComposerModel() {
   if (!selectedChatAgent) { renderComposerModel(); return; }
+  var agentAtCall = selectedChatAgent;
+  var sessionAtCall = currentSessionId;
   try {
-    const resp = await fetch("/api/chat/current-model?agent=" + encodeURIComponent(selectedChatAgent));
+    var url = "/api/chat/current-model?agent=" + encodeURIComponent(agentAtCall);
+    if (sessionAtCall) url += "&session=" + encodeURIComponent(sessionAtCall);
+    const resp = await fetch(url);
     const data = await resp.json().catch(function () { return {}; });
+    if (selectedChatAgent !== agentAtCall || currentSessionId !== sessionAtCall) return;
     if (resp.ok && data && data.ok && data.model) {
+      agentFicheModel = data.agentModel || null;
+      var ficheKey = modelKey(agentFicheModel);
+      // Un choix explicite n'est valable que pour la version de fiche où il a été fait.
+      if (selectedModel && ficheKey && selectedModel.fiche !== ficheKey) {
+        selectedModel = null;
+        writeModelStash(sessionAtCall, null);
+      }
       agentDefaultModel = data.model;
+      agentDefaultModel.source = data.source || "";
     }
   } catch (err) {
-    console.error("[model] défaut indisponible", err);
+    console.error("[model] résolution indisponible", err);
   }
   renderComposerModel();
 }
 
-// Modèle à envoyer avec le message : prioritaire sur celui de l'agent pour ce tour.
+// Modèle à envoyer avec le message : exactement celui affiché, comme la TUI
+// qui transmet sa sélection à chaque tour.
 function composerModelForSend() {
-  if (!selectedModel) return undefined;
-  var out = { providerID: selectedModel.providerID, modelID: selectedModel.modelID };
-  if (selectedModel.variant) out.variant = selectedModel.variant;
+  var m = composerModel();
+  if (!m) return undefined;
+  var out = { providerID: m.providerID, modelID: m.modelID };
+  if (m.variant) out.variant = m.variant;
   return out;
+}
+
+// Enregistre le choix dans la session OpenCode (même API que la TUI).
+function persistSessionModel(sel) {
+  if (!currentSessionId || !sel) return;
+  fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/model", {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ providerID: sel.providerID, modelID: sel.modelID }),
+  }).catch(function (err) { console.error("[model] session non mise à jour", err); });
 }
 
 function selectComposerModel(sel) {
@@ -4927,8 +5024,12 @@ function selectComposerModel(sel) {
     providerName: sel.providerName || sel.providerID,
     free: !!sel.free,
     variant: sel.variant ? String(sel.variant).toLowerCase() : "",
+    // Version de fiche sous laquelle ce choix a été fait : une fiche
+    // modifiée plus tard invalidera ce choix.
+    fiche: modelKey(agentFicheModel),
   };
-  writeModelStash(selectedModel);
+  writeModelStash(currentSessionId, selectedModel);
+  persistSessionModel(selectedModel);
   rememberRecent(selectedModel);
   renderComposerModel();
 }
@@ -5364,8 +5465,6 @@ function initChatInput() {
 
   // Chips de prompts de test retirées : la fonctionnalité question/permission est en place.
 
-  var stashedModel = readModelStash();
-  if (stashedModel && stashedModel.providerID && stashedModel.modelID) selectedModel = stashedModel;
   renderComposerModel();
   refreshComposerModel();
 

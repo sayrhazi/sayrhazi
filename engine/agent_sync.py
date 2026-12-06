@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """Synchronisation des fiches agent vers le dossier personnel OpenCode.
 
-OpenCode lit le `model:` de chaque agent dans `~/.opencode/agent/<agent>.md`
-au lancement, quel que soit le projet. Quand un modèle (ou tout autre champ
-des fiches canoniques) change côté projet, ce dossier doit rester aligné
-pour qu'OpenCode lance l'agent avec le bon modèle partout.
+OpenCode lit les fiches de `~/.opencode/agent/<agent>.md` (config globale)
+au lancement ; un projet Sayrhazi y superpose ses propres fiches locales.
+Ce dossier doit donc rester le reflet des **défauts du noyau**, pas des choix
+d'un projet : le dernier projet installé ne doit pas imposer son modèle aux
+autres.
 
 `sync_home_opencode(project, core, home=None)` :
   - crée `<home>/.opencode/agent/` si absent (tout environnement, Windows/Linux) ;
   - reproduit les 6 fiches canoniques du noyau (`ali`, `bamse`, `hadji`,
-    `hifadhui`, `lawibrahim`, `zawadi`) en prenant, pour chacune, la fiche du
-    projet si elle existe (elle porte le choix du projet : modèle, ...), sinon
-    celle du noyau ;
+    `hifadhui`, `lawibrahim`, `zawadi`) dans ce dossier ; la fiche du projet
+    ne sert que de repli si le noyau n'a pas la fiche ;
   - n'observe ni ne modifie les autres fichiers de `~/.opencode/agent/`
     (agents personnalisés venus d'ailleurs) ;
   - retourne la liste des fiches écrites.
 
-Le projet fait foi : si `.opencode/agent/<agent>.md` porte un modèle précis,
-ce modèle sera aussi celui de `~/.opencode/agent/<agent>.md`.
+Les choix de modèle d'un projet restent dans `.opencode/agent/` du projet :
+ils n'affectent ni la config globale ni les sessions existantes d'OpenCode.
 """
 from __future__ import annotations
 
@@ -66,8 +66,9 @@ def write_model(path: Path, model: str) -> None:
 
 
 def sync_home_opencode(project: Path, core: Path, home: Path | None = None) -> list[str]:
-    """Reproduit les fiches canoniques du projet dans `~/.opencode/agent/`.
+    """Reproduit les fiches canoniques du noyau dans `~/.opencode/agent/`.
 
+    La fiche du projet n'est utilisée que si le noyau ne livre pas la fiche.
     `home` permet de surcharger la racine (tests, emplacement non standard) ;
     par défaut c'est `Path.home()`, ce qui fonctionne tel quel sous Windows et
     Linux. Retourne la liste des fiches écrites.
@@ -81,7 +82,7 @@ def sync_home_opencode(project: Path, core: Path, home: Path | None = None) -> l
     for name in AGENT_FICHES:
         projet_f = projet_agent / name
         noyau_f = noyau_agent / name
-        src = projet_f if projet_f.is_file() else noyau_f
+        src = noyau_f if noyau_f.is_file() else projet_f
         if not src.is_file():
             continue
         shutil.copy2(src, home_agent / name)

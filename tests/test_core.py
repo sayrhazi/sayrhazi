@@ -2051,6 +2051,9 @@ class _StubOpenCodeHandler(BaseHTTPRequestHandler):
         if self.path.split("?")[0].endswith("/prompt_async"):
             self._send(204)
             return
+        if self.path.split("?")[0].endswith("/model"):
+            self._send(204)
+            return
         self._send(404, {"error": "inconnu"})
 
     def do_DELETE(self):
@@ -2075,12 +2078,14 @@ class TestChatSessionApi(unittest.TestCase):
     @classmethod
     def _charger_serveur(cls):
         """Charge la classe OpenCodeServer et les helpers depuis sayrhazi-serveur.py."""
+        import base64 as _base64
         import json as _json
         import re as _re
 
         srv = ROOT / "runtimes" / "opencode" / "scripts" / "sayrhazi-serveur.py"
         source = srv.read_text(encoding="utf-8")
         ns = {
+            "base64": _base64,
             "json": _json,
             "re": _re,
             "os": os,
@@ -2182,6 +2187,200 @@ class TestChatSessionApi(unittest.TestCase):
         path = _StubOpenCodeHandler.calls[-1]["path"]
         self.assertNotIn("\\", path)
         self.assertIn("C%3A/tmp/projet", path)
+
+    def test_bascule_de_modele_via_l_api_officielle(self):
+        """Le changement de modèle passe par POST /api/session/{id}/model."""
+        sc, _ = self.server.switch_model("ses_abc", "opencode", "big-pickle")
+        self.assertEqual(sc, 204)
+        call = _StubOpenCodeHandler.calls[-1]
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["path"], "/api/session/ses_abc/model")
+        self.assertEqual(call["body"],
+                         {"model": {"id": "big-pickle", "providerID": "opencode"}})
+
+    def test_piece_jointe_texte_envoyee_en_text_part(self):
+        """Un fichier texte joint ne part jamais en file part.
+
+        Les modèles qui n'acceptent que texte/image/PDF rejettent un file
+        part `text/markdown` : le contenu doit passer en text part.
+        """
+        import base64
+
+        url = "data:text/markdown;base64," + base64.b64encode(
+            "# Titre du fichier\n".encode("utf-8")).decode("ascii")
+        sc, _ = self.server.prompt_async(
+            "ses_abc", "lis ça", "bamse", "C:/tmp/projet",
+            attachments=[{"url": url, "filename": "CHANGELOG.md", "mime": "text/markdown"}])
+        self.assertEqual(sc, 204)
+        body = _StubOpenCodeHandler.calls[-1]["body"]
+        self.assertEqual(body["parts"][0], {"type": "text", "text": "lis ça"})
+        self.assertEqual(body["parts"][1]["type"], "text")
+        self.assertIn("CHANGELOG.md", body["parts"][1]["text"])
+        self.assertIn("# Titre du fichier", body["parts"][1]["text"])
+        self.assertFalse(any(p.get("type") == "file" for p in body["parts"]))
+
+    def test_piece_jointe_image_reste_un_file_part(self):
+        """Les médias non texte (image) restent des file parts."""
+        url = "data:image/png;base64,iVBORw0KGgo="
+        sc, _ = self.server.prompt_async(
+            "ses_abc", "regarde", "bamse", "C:/tmp/projet",
+            attachments=[{"url": url, "filename": "capture.png", "mime": "image/png"}])
+        self.assertEqual(sc, 204)
+        body = _StubOpenCodeHandler.calls[-1]["body"]
+        self.assertEqual(body["parts"][1]["type"], "file")
+        self.assertEqual(body["parts"][1]["mime"], "image/png")
+
+    def test_piece_jointe_par_chemin_devient_text_part(self):
+        """Une mention de fichier est lue par le serveur et passée en text part."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "notes.md").write_text("# Notes\ncontenu\n", encoding="utf-8")
+            sc, _ = self.server.prompt_async(
+                "ses_abc", "@notes.md résume", "bamse", tmp,
+                attachments=[{"path": "notes.md"}], root=Path(tmp))
+        self.assertEqual(sc, 204)
+        body = _StubOpenCodeHandler.calls[-1]["body"]
+        self.assertEqual([p["type"] for p in body["parts"]], ["text", "text"])
+        self.assertIn("notes.md", body["parts"][1]["text"])
+        self.assertIn("contenu", body["parts"][1]["text"])
+
+    def test_piece_jointe_texte_tronquee(self):
+        """Un texte énorme est tronqué avec une note explicite."""
+        import base64
+
+        gros = "y" * 100_010
+        url = "data:text/plain;base64," + base64.b64encode(gros.encode("utf-8")).decode("ascii")
+        self.server.prompt_async(
+            "ses_abc", "lis", "bamse", "C:/tmp/projet",
+            attachments=[{"url": url, "filename": "gros.txt", "mime": "text/plain"}])
+        body = _StubOpenCodeHandler.calls[-1]["body"]
+        self.assertIn("tronqué", body["parts"][1]["text"])
+        self.assertEqual(body["parts"][1]["text"].count("y"), 100_000)
+
+
+class TestDiscussionModel(unittest.TestCase):
+    """Résolution du modèle affiché d'une discussion, comme la TUI OpenCode.
+
+    Ordre : dernier message utilisateur > modèle stocké de la session > fiche
+    de l'agent. Sayrhazi ne réécrit jamais le modèle d'une session.
+    """
+
+    @classmethod
+    def _charger_fonctions(cls):
+        import json as _json
+        import re as _re
+
+        srv = ROOT / "runtimes" / "opencode" / "scripts" / "sayrhazi-serveur.py"
+        source = srv.read_text(encoding="utf-8")
+        ns = {
+            "json": _json,
+            "re": _re,
+            "os": os,
+            "Path": Path,
+            "__name__": "sayrhazi_serveur_test",
+        }
+        patterns = [
+            r"^def _fiche_mtime_ms\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def resolve_discussion_model\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def format_startup_duration\(.*?(?=\n^def |\n^class |\Z)",
+        ]
+        for pattern in patterns:
+            match = _re.search(pattern, source, _re.S | _re.M)
+            if match is None:
+                raise AssertionError("bloc introuvable : " + pattern)
+            exec(compile(match.group(0), "srv", "exec"), ns)
+        return ns
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ns = cls._charger_fonctions()
+
+    def setUp(self):
+        def _stub_agent_model(root, nom):
+            valeur = {"bamse": "opencode/big-pickle"}.get(nom, "")
+            return valeur, valeur.split("/")[-1] if valeur else ""
+
+        self.ns["agent_model"] = _stub_agent_model
+
+        class FakeServer:
+            def __init__(self, model, messages, updated=0):
+                self.model = model
+                self.messages = messages
+                self.updated = updated
+
+            def get_session(self, session_id, directory=""):
+                return 200, {"id": session_id, "model": self.model,
+                             "time": {"updated": self.updated}}
+
+            def get_messages(self, session_id):
+                return 200, self.messages
+
+        self.FakeServer = FakeServer
+
+    def test_dernier_message_utilisateur_prioritaire(self):
+        self.ns["opencode_server"] = self.FakeServer(
+            {"providerID": "opencode", "id": "seaglass-alpha-free"},
+            [{"info": {"role": "user", "model": {"providerID": "opencode", "modelID": "beam-free"}}},
+             {"info": {"role": "assistant", "model": None}},
+             {"info": {"role": "user", "model": {"providerID": "opencode", "modelID": "tidepool-alpha-free"}}}])
+        self.assertEqual(self.ns["resolve_discussion_model"](Path("C:/p"), "bamse", "ses_a"),
+                         ("opencode", "tidepool-alpha-free", "message"))
+
+    def test_session_si_le_dernier_message_n_a_pas_de_modele(self):
+        self.ns["opencode_server"] = self.FakeServer(
+            {"providerID": "opencode", "id": "seaglass-alpha-free"},
+            [{"info": {"role": "user"}}])
+        self.assertEqual(self.ns["resolve_discussion_model"](Path("C:/p"), "bamse", "ses_a"),
+                         ("opencode", "seaglass-alpha-free", "session"))
+
+    def test_fiche_pour_une_discussion_neuve(self):
+        self.assertEqual(self.ns["resolve_discussion_model"](Path("C:/p"), "bamse", ""),
+                         ("opencode", "big-pickle", "agent"))
+
+    def test_serveur_indisponible_replie_sur_la_fiche(self):
+        self.ns["opencode_server"] = None
+        self.assertEqual(self.ns["resolve_discussion_model"](Path("C:/p"), "bamse", "ses_a"),
+                         ("opencode", "big-pickle", "agent"))
+
+    def test_fiche_plus_recente_que_la_discussion_gagne(self):
+        """Un .md édité après la dernière activité de la session s'applique."""
+        with tempfile.TemporaryDirectory() as tmp:
+            agent_dir = Path(tmp) / ".opencode" / "agent"
+            agent_dir.mkdir(parents=True)
+            fiche = agent_dir / "bamse.md"
+            fiche.write_text("---\nmodel: opencode/big-pickle\n---\n", encoding="utf-8")
+            mtime_ms = int(fiche.stat().st_mtime * 1000)
+            self.ns["opencode_server"] = self.FakeServer(
+                {"providerID": "opencode", "id": "seaglass-alpha-free"},
+                [{"info": {"role": "user", "time": {"created": mtime_ms - 10_000},
+                          "model": {"providerID": "opencode", "modelID": "beam-free"}}}],
+                updated=mtime_ms - 10_000)
+            self.assertEqual(
+                self.ns["resolve_discussion_model"](Path(tmp), "bamse", "ses_a"),
+                ("opencode", "big-pickle", "agent"))
+
+    def test_discussion_plus_recente_que_la_fiche_gagne(self):
+        """Un message postérieur à l'édition de la fiche reprend la main."""
+        with tempfile.TemporaryDirectory() as tmp:
+            agent_dir = Path(tmp) / ".opencode" / "agent"
+            agent_dir.mkdir(parents=True)
+            fiche = agent_dir / "bamse.md"
+            fiche.write_text("---\nmodel: opencode/big-pickle\n---\n", encoding="utf-8")
+            mtime_ms = int(fiche.stat().st_mtime * 1000)
+            self.ns["opencode_server"] = self.FakeServer(
+                {"providerID": "opencode", "id": "seaglass-alpha-free"},
+                [{"info": {"role": "user", "time": {"created": mtime_ms + 10_000},
+                          "model": {"providerID": "opencode", "modelID": "beam-free"}}}],
+                updated=mtime_ms + 10_000)
+            self.assertEqual(
+                self.ns["resolve_discussion_model"](Path(tmp), "bamse", "ses_a"),
+                ("opencode", "beam-free", "message"))
+
+    def test_duree_de_demarrage(self):
+        fmt = self.ns["format_startup_duration"]
+        self.assertEqual(fmt(0.85), "850 ms")
+        self.assertEqual(fmt(12.4), "12 s")
+        self.assertEqual(fmt(60), "1 min 00 s")
+        self.assertEqual(fmt(65), "1 min 05 s")
 
 
 class TestChatFrontEnd(unittest.TestCase):
@@ -2293,12 +2492,12 @@ class TestSyncHomeOpenCode(unittest.TestCase):
             shutil.copy2(kern / "ali.md", project / ".opencode" / "agent" / "ali.md")
             home = Path(tmp) / "home_qui_nexiste_pas"
             ecrits = s.sync_home_opencode(project, ROOT, home)
-            # La fiche du projet fait foi pour ali.md ; les autres sont
-            # reprises du noyau : le dossier personnel est complet.
+            # Le dossier personnel reflète les défauts du noyau : il est
+            # complet, quel que soit le contenu des fiches du projet.
             self.assertEqual(sorted(ecrits), sorted(f.name for f in kern.glob("*.md")))
             self.assertTrue((home / ".opencode" / "agent" / "ali.md").is_file())
 
-    def test_sync_projet_fait_foi_model_inclus(self):
+    def test_sync_reflete_le_noyau_pas_le_projet(self):
         import shutil
         s = self._noyau()
         with tempfile.TemporaryDirectory() as tmp:
@@ -2314,8 +2513,9 @@ class TestSyncHomeOpenCode(unittest.TestCase):
                 encoding="utf-8")
             home = Path(tmp) / "home"
             s.sync_home_opencode(project, ROOT, home)
-            self.assertIn("model-test-inkling",
-                          (home / ".opencode" / "agent" / "ali.md").read_text(encoding="utf-8"))
+            texte = (home / ".opencode" / "agent" / "ali.md").read_text(encoding="utf-8")
+            self.assertNotIn("model-test-inkling", texte)
+            self.assertIn("model: opencode/big-pickle", texte)
 
     def test_sync_noyau_si_fiche_projet_absente(self):
         s = self._noyau()
@@ -2386,8 +2586,11 @@ class TestHomeSyncInstallerUpdate(unittest.TestCase):
             r2 = subprocess.run([sys.executable, str(updater), "--project", str(projet)],
                                 capture_output=True, text=True, timeout=120, env=env)
             self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
-            self.assertIn("model: opencode/test-modele-x",
+            # Le choix de modèle du projet reste local : le dossier personnel
+            # garde le défaut du noyau.
+            self.assertIn("model: opencode/big-pickle",
                           (home_agents / "ali.md").read_text(encoding="utf-8"))
+            self.assertIn("model: opencode/test-modele-x", ali.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
