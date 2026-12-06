@@ -109,7 +109,9 @@ Le relais distingue deux cas pour alimenter le bandeau au-dessus du composer :
   sur un assistant `completed`) : `{kind:"error", sessionID, name, statusCode,
   message, isRetryable, responseBody}`. Le tour est fini : le bandeau rouge s'affiche
   avec un bouton `(i)` qui ouvre la modale des détails (nom d'erreur, statusCode,
-  message, `responseBody` brut en `<pre>`). Persiste jusqu'au prochain message envoyé
+  message, `responseBody` brut en `<pre>`). Le tour est fini : le bouton d'envoi
+  redevient immédiatement Envoyer (`↑`), comme la TUI qui rend le prompt - le
+  bouton stop n'est conservé que pendant un retry. Persiste jusqu'au prochain message envoyé
   et réapparaît au rechargement de la discussion si le dernier message assistant
   porte `info.error`.
 

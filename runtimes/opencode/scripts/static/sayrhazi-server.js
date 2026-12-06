@@ -749,8 +749,17 @@ function renderAgentErrorBanner() {
     }
   }
   if (info) info.hidden = agentErrorState.mode !== "final";
-  setSendButtonState("stop");
-  setStopClickable(currentSessionId, true);
+  if (agentErrorState.mode === "retry") {
+    // Retry transitoire : l'agent travaille encore, le stop reste actif
+    // pour pouvoir annuler l'attente.
+    setSendButtonState("stop");
+    setStopClickable(currentSessionId, true);
+  } else {
+    // Erreur définitive : le tour est terminé, comme la TUI qui rend le
+    // prompt immédiatement - bouton Envoyer, plus de stop.
+    setSendButtonState("send");
+    setStopClickable(currentSessionId, false);
+  }
 }
 
 function cancelAgentErrorTimers() {
