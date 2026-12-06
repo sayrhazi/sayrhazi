@@ -828,7 +828,7 @@ def journal(project_root: Path, message: str) -> None:
 
 
 STATE_KEYS = ("task_id", "status", "started_at", "current_stages", "completed_stages",
-              "pending_stages", "blocked_stages", "running_agents")
+              "pending_stages", "blocked_stages", "running_agents", "quota_hit", "quota_agent")
 
 
 def _qscalar(value) -> str:
@@ -872,6 +872,8 @@ def read_state_minimal(project_root: Path) -> dict:
         match = re.match(r"^\s{2}(\w+)\s*:\s*(.*)$", line)
         if match and match.group(1) in STATE_KEYS:
             data[match.group(1)] = _unquote(match.group(2))
+    data.setdefault("quota_hit", False)
+    data.setdefault("quota_agent", "")
     return data
 
 

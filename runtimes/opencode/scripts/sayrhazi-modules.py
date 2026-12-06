@@ -42,7 +42,7 @@ TASK_RE = re.compile(r"^\s*task_id\s*:\s*(\S+)\s*$", re.MULTILINE | re.IGNORECAS
 STATUS_RE = re.compile(r"^\s*status\s*:\s*(\S.*?)\s*$", re.MULTILINE | re.IGNORECASE)
 SECTION_HEADER_RE = re.compile(r"^## Étape (frontend|backend) - (Ali|Bamse)$")
 
-STATE_KEYS = ("task_id", "status", "running_agents")
+STATE_KEYS = ("task_id", "status", "running_agents", "quota_hit", "quota_agent")
 
 
 def _unquote(text: str) -> str:
@@ -89,6 +89,8 @@ def read_state_minimal(project_root: Path) -> dict:
         match = re.match(r"^\s{2}(\w+)\s*:\s*(.*)$", line)
         if match and match.group(1) in STATE_KEYS:
             data[match.group(1)] = _unquote(match.group(2))
+    data.setdefault("quota_hit", False)
+    data.setdefault("quota_agent", "")
     return data
 
 
@@ -568,6 +570,8 @@ def build_dashboard_data(project_root: Path) -> dict:
         "root": str(project_root),
         "agents": agents,
         "running": running,
+        "quota_hit": bool(state.get("quota_hit", False)),
+        "quota_agent": str(state.get("quota_agent") or ""),
         "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
 

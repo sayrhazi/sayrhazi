@@ -235,9 +235,30 @@ class WatcherEngine:
             if key in last_keys:
                 continue
             todo.append((key, stage, task_id, why))
+        # Statut quota : mis a jour a chaque cycle pour le dashboard.
+        try:
+            write_state_minimal(self.root, {"quota_hit": False, "quota_agent": ""})
+        except Exception:
+            pass
         if todo:
             workers = min(max_parallel_agents(self.config), len(todo))
-            run_branches(self.root, todo, workers)
+            _ok, _done, failed = run_branches(self.root, todo, workers)
+            quota_hit = False
+            quota_agent = ""
+            for f in (failed or []):
+                if isinstance(f, tuple) and len(f) >= 3 and f[2] == "quota":
+                    quota_hit = True
+                    # f[1] est le stage id ; retrouver l'agent
+                    for key, stage, _t, _w in todo:
+                        if stage.get("id") == f[1]:
+                            quota_agent = str(stage.get("agent") or "")
+                            break
+                    break
+            try:
+                write_state_minimal(self.root, {"quota_hit": quota_hit,
+                                                "quota_agent": quota_agent})
+            except Exception:
+                pass
             for key, _, _, _ in todo:
                 last_keys.add(key)
 
@@ -381,8 +402,57 @@ class OpenCodeServer:
         sont relues côté serveur pour les pièces filesystem (`path`, sources de
         mention), ou passées telles quelles à OpenCode pour les pièces uploadées
         du browsers (`url: data:...`, sources clients).
+
+        Les contenus texte (mentions de fichiers, pièces jointes `text/*`,
+        JSON, ...) sont transmis en `text` part, jamais en `file` part : les
+        modèles qui n'acceptent que texte/image/PDF rejettent un file part
+        `text/markdown`. Seuls les médias non texte (image, PDF) restent des
+        `file` parts.
         """
         parts = [{"type": "text", "text": message}]
+        MAX_TEXT = 100_000
+
+        def is_text_mime(mime: str) -> bool:
+            mime = (mime or "").split(";")[0].strip().lower()
+            if not mime:
+                return True
+            if mime.startswith("text/"):
+                return True
+            if mime.endswith("+json") or mime.endswith("+xml"):
+                return True
+            return mime in ("application/json", "application/xml",
+                            "application/yaml", "application/x-yaml",
+                            "application/javascript", "application/typescript",
+                            "application/toml")
+
+        def decode_data_url(url: str):
+            """(mime, contenu texte) d'une data URL ; ("", "") si illisible."""
+            if not url.startswith("data:"):
+                return "", ""
+            head, _sep, data = url.partition(",")
+            if not head or not data:
+                return "", ""
+            mime = head[5:].split(";")[0].strip().lower()
+            try:
+                if ";base64" in head:
+                    raw = base64.b64decode(data)
+                else:
+                    from urllib.parse import unquote
+                    raw = unquote(data).encode("utf-8")
+            except Exception:
+                return "", ""
+            return mime, raw.decode("utf-8", errors="replace")
+
+        def text_part(filename: str, content: str, directory: bool = False) -> dict:
+            contenu = content
+            note = ""
+            if len(contenu) > MAX_TEXT:
+                note = f"\n\n[... tronqué : {len(contenu) - MAX_TEXT} caractères omis ...]"
+                contenu = contenu[:MAX_TEXT]
+            etiquette = ("Répertoire" if directory else "Fichier joint")
+            entete = f"{etiquette} : {filename}\n\n" if filename else ""
+            return {"type": "text", "text": entete + contenu + note}
+
         if attachments:
             for att in attachments:
                 if not isinstance(att, dict):
@@ -392,9 +462,15 @@ class OpenCodeServer:
                     name = str(att.get("filename") or att.get("name") or "")
                     if not name:
                         name = os.path.basename(url) if url else ""
+                    mime = str(att.get("mime") or "")
+                    if is_text_mime(mime) or url.startswith("data:text/"):
+                        dmime, contenu = decode_data_url(url)
+                        if dmime:
+                            parts.append(text_part(name, contenu))
+                            continue
                     part = {
                         "type": "file",
-                        "mime": str(att.get("mime") or "text/plain"),
+                        "mime": mime or "text/plain",
                         "url": url,
                         "filename": name,
                     }
@@ -435,25 +511,7 @@ class OpenCodeServer:
                         is_dir = False
                 except OSError:
                     continue
-                mime = "text/plain"
-                data_url = "data:text/plain;base64," + base64.b64encode(content.encode("utf-8")).decode("ascii")
-                mention_value = "@" + raw_path
-                mention_start = message.find(mention_value)
-                if mention_start < 0:
-                    mention_start = len(message)
-                parts.append({
-                    "type": "file",
-                    "mime": mime,
-                    "url": data_url,
-                    "filename": full.name or raw_path,
-                    "directory": is_dir,
-                    "source": {
-                        "type": "file",
-                        "text": {"value": mention_value, "start": mention_start,
-                                 "end": mention_start + len(mention_value)},
-                        "path": raw_path,
-                    },
-                })
+                parts.append(text_part(full.name or raw_path, content, directory=is_dir))
                 continue
 
         payload = {"parts": parts}
@@ -521,6 +579,18 @@ class OpenCodeServer:
         """Renomme une session via PATCH /session/{id} (titre natif)."""
         return self._request("PATCH", f"/session/{session_id}"
                              + self._directory_query(directory), {"title": title})
+
+    def switch_model(self, session_id: str, provider_id: str,
+                     model_id: str) -> tuple[int, Optional[dict]]:
+        """Change le modèle par défaut d'une session (API officielle OpenCode).
+
+        OpenCode stocke le modèle au niveau de la session : reprendre une
+        session conserve l'ancien modèle même si la fiche de l'agent a changé.
+        `POST /api/session/{id}/model` réécrit ce modèle sans toucher à la
+        base SQLite.
+        """
+        return self._request("POST", f"/api/session/{session_id}/model",
+                             {"model": {"id": model_id, "providerID": provider_id}})
 
     def global_event(self) -> tuple[int, Optional[dict]]:
         """Récupère les événements SSE globaux d'OpenCode Server."""
@@ -1149,6 +1219,26 @@ def _provider_catalog() -> list:
     _PROVIDER_CATALOG_CACHE = out
     _PROVIDER_CATALOG_AT = now
     return out
+
+
+def _catalog_model_ids() -> set:
+    """Identifiants `provider/model` réellement proposés par OpenCode.
+
+    Sert à refuser une fiche agent qui contient un modèle inconnu (faute de
+    frappe, modèle retiré) avant de le propager aux sessions. Un catalogue
+    vide (serveur indisponible) retourne un ensemble vide : l'appelant ne
+    doit alors pas conclure que tous les modèles sont invalides.
+    """
+    ids = set()
+    for provider in _provider_catalog():
+        pid = str(provider.get("id") or "")
+        if not pid:
+            continue
+        for model in provider.get("models") or []:
+            mid = str(model.get("id") or "") if isinstance(model, dict) else ""
+            if mid:
+                ids.add(f"{pid}/{mid}")
+    return ids
 
 
 def _parse_models_registry_file(path: Path) -> dict:
@@ -2058,6 +2148,8 @@ class ServerHandler(_mod.Handler):
             self._handle_chat_question_reject()
         elif self.path.startswith("/api/chat/session/") and self.path.endswith("/title"):
             self._handle_chat_session_title()
+        elif self.path.startswith("/api/chat/session/") and self.path.endswith("/model"):
+            self._handle_chat_session_model()
         else:
             self.send_response(404)
             self.end_headers()
@@ -2574,48 +2666,90 @@ class ServerHandler(_mod.Handler):
             "title": str((result or {}).get("title") or title),
         })
 
-    def _handle_chat_current_model(self) -> None:
-        """GET /api/chat/current-model?agent=<file> - modèle de l'agent.
+    def _handle_chat_session_model(self) -> None:
+        """POST /api/chat/session/:id/model - change le modèle de la session.
 
-        Le modèle vient du frontmatter de l'agent Sayrhazi (comme la TUI lit
-        la config de l'agent) ; le nom lisible et l'indicateur free sont
+        Pass-through vers l'API officielle OpenCode `POST /api/session/{id}/model`
+        (la même que la TUI utilise) : la session reste la source de vérité,
+        Sayrhazi ne stocke rien et ne touche pas SQLite.
+        """
+        session_id = self._session_id_from_path()
+        if not session_id:
+            self._send_json({"ok": False, "message": "session_id manquant"}, status=400)
+            return
+        global opencode_server
+        if opencode_server is None:
+            self._send_json({"ok": False, "message": "OpenCode Server non disponible"}, status=503)
+            return
+        body = self._read_body()
+        try:
+            data = json.loads(body.decode("utf-8")) if body else {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json({"ok": False, "message": "JSON invalide"}, status=400)
+            return
+        provider_id = str((data or {}).get("providerID") or "").strip()
+        model_id = str((data or {}).get("modelID") or "").strip()
+        if not provider_id or not model_id:
+            self._send_json({"ok": False, "message": "providerID et modelID requis"}, status=400)
+            return
+        sc, result = opencode_server.switch_model(session_id, provider_id, model_id)
+        if sc not in (200, 204):
+            self._send_json({"ok": False, "session_id": session_id,
+                             "message": "Changement de modèle refusé par OpenCode",
+                             "error": (result or {}).get("error") or (result or {}).get("raw")},
+                            status=sc if sc in (400, 404, 409) else 500)
+            return
+        self._send_json({"ok": True, "session_id": session_id,
+                         "model": {"providerID": provider_id, "modelID": model_id}})
+
+    def _handle_chat_current_model(self) -> None:
+        """GET /api/chat/current-model?agent=<file>&session=<id> - modèle affiché.
+
+        Même résolution que la TUI OpenCode à la reprise d'une session :
+        modèle du dernier message utilisateur, puis modèle stocké de la
+        session, puis fiche de l'agent. Sans session (discussion neuve), la
+        fiche de l'agent fait foi. Le nom lisible et l'indicateur free sont
         résolus depuis le catalogue OpenCode.
         """
-        agent_file = ""
-        if "?" in self.path:
-            import urllib.parse
-            query = self.path.split("?", 1)[1]
-            for param in query.split("&"):
-                if param.startswith("agent="):
-                    agent_file = urllib.parse.unquote(param.split("=", 1)[1])
-                    break
-        agent_file = agent_file.strip()
+        import urllib.parse
+
+        params = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+        agent_file = (params.get("agent") or [""])[0].strip()
+        session_id = (params.get("session") or [""])[0].strip()
         if not agent_file or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", agent_file):
             self._send_json({"ok": False, "message": "agent invalide ou manquant"}, status=400)
             return
+        if session_id and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", session_id):
+            self._send_json({"ok": False, "message": "session invalide"}, status=400)
+            return
         root = ServerHandler.project_root
-        full, _short = agent_model(root, agent_file)
-        full = str(full or "").strip()
-        if not full or "/" not in full:
-            self._send_json({"ok": False, "message": "modèle introuvable dans le frontmatter de l'agent"}, status=400)
-            return
-        provider_id, model_id = full.split("/", 1)
-        provider_id = provider_id.strip()
-        model_id = model_id.strip()
+        provider_id, model_id, source = resolve_discussion_model(
+            root, agent_file, session_id)
         if not provider_id or not model_id:
-            self._send_json({"ok": False, "message": "modèle incomplet dans le frontmatter de l'agent"}, status=400)
+            self._send_json({"ok": False, "message": "modèle introuvable"}, status=400)
             return
-        m = _model_by_id(provider_id, model_id)
-        provider_name = _provider_name(provider_id)
+
+        def _model_obj(pid: str, mid: str, src: str) -> dict:
+            m = _model_by_id(pid, mid)
+            return {
+                "providerID": pid,
+                "modelID": mid,
+                "name": str(m["name"] if m else mid),
+                "providerName": _provider_name(pid),
+                "free": bool(m["free"]) if m else False,
+                "source": src,
+            }
+
+        agent_provider, agent_model_id = "", ""
+        full, _short = agent_model(root, agent_file)
+        if full and "/" in str(full):
+            agent_provider, agent_model_id = str(full).split("/", 1)
         self._send_json({
             "ok": True,
-            "model": {
-                "providerID": provider_id,
-                "modelID": model_id,
-                "name": str(m["name"] if m else model_id),
-                "providerName": provider_name,
-                "free": bool(m["free"]) if m else False,
-            },
+            "source": source,
+            "model": _model_obj(provider_id, model_id, source),
+            "agentModel": (_model_obj(agent_provider.strip(), agent_model_id.strip(), "agent")
+                           if agent_provider.strip() and agent_model_id.strip() else None),
         })
 
     def _handle_chat_find_file(self) -> None:
@@ -3309,8 +3443,93 @@ class ServerHandler(_mod.Handler):
                     pass
 
 
+def _fiche_mtime_ms(root: Path, agent_file: str) -> int:
+    """Date de modification de la fiche agent, en ms epoch (0 si absente)."""
+    try:
+        st = (Path(root) / ".opencode" / "agent" / (agent_file + ".md")).stat()
+    except OSError:
+        return 0
+    return int(st.st_mtime * 1000)
+
+
+def resolve_discussion_model(root: Path, agent_file: str = "",
+                             session_id: str = "") -> tuple[str, str, str]:
+    """(providerID, modelID, source) du modèle affiché d'une discussion.
+
+    Règle : la modification la plus récente gagne. Si la fiche de l'agent a
+    été éditée après la dernière activité de la session, elle s'applique
+    (source "agent") ; sinon, comme la TUI OpenCode à la reprise, on prend le
+    modèle du dernier message utilisateur, puis celui stocké de la session,
+    puis la fiche. `source` vaut "message", "session", "agent" ou "".
+    """
+    fiche_provider, fiche_model = "", ""
+    if agent_file:
+        full, _short = agent_model(Path(root), agent_file)
+        full = str(full or "").strip()
+        if "/" in full:
+            fiche_provider, fiche_model = (part.strip() for part in full.split("/", 1))
+
+    def fiche_result() -> tuple[str, str, str]:
+        if fiche_provider and fiche_model:
+            return fiche_provider, fiche_model, "agent"
+        return "", "", ""
+
+    if session_id and opencode_server is not None:
+        try:
+            sc, session = opencode_server.get_session(session_id, str(root))
+            if sc == 200 and isinstance(session, dict):
+                derniere = int(((session.get("time") or {}).get("updated")) or 0)
+                dernier_model = None
+                sc_msg, messages = opencode_server.get_messages(session_id)
+                if sc_msg == 200 and isinstance(messages, list):
+                    for item in reversed(messages):
+                        info = item.get("info") if isinstance(item, dict) else None
+                        if not isinstance(info, dict):
+                            continue
+                        created = int(((info.get("time") or {}).get("created")) or 0)
+                        if created:
+                            derniere = max(derniere, created)
+                            break
+                    for item in reversed(messages):
+                        info = item.get("info") if isinstance(item, dict) else None
+                        if not isinstance(info, dict) or info.get("role") != "user":
+                            continue
+                        model = info.get("model") if isinstance(info.get("model"), dict) else {}
+                        provider = str(model.get("providerID") or "")
+                        model_id = str(model.get("modelID") or model.get("id") or "")
+                        if provider and model_id:
+                            dernier_model = (provider, model_id)
+                        break
+                # Fiche éditée après la dernière activité : elle est plus récente.
+                if fiche_provider and _fiche_mtime_ms(root, agent_file) > derniere:
+                    return fiche_result()
+                if dernier_model:
+                    return dernier_model[0], dernier_model[1], "message"
+                model = session.get("model") if isinstance(session.get("model"), dict) else {}
+                provider = str(model.get("providerID") or "")
+                model_id = str(model.get("id") or model.get("modelID") or "")
+                if provider and model_id:
+                    return provider, model_id, "session"
+        except Exception:
+            pass
+    return fiche_result()
+
+
+def format_startup_duration(seconds: float) -> str:
+    """Durée de démarrage lisible : `850 ms`, `12 s`, `1 min 05 s`."""
+    if seconds < 1:
+        return f"{max(0, int(round(seconds * 1000)))} ms"
+    total = int(seconds)
+    if total < 60:
+        return f"{total} s"
+    minutes, rest = divmod(total, 60)
+    return f"{minutes} min {rest:02d} s"
+
+
 def main() -> int:
     global _http_server
+
+    started_at = time.perf_counter()
 
     parser = argparse.ArgumentParser(
         description="Serveur unifié Sayrhazi (dashboard web + moteur watcher)"
@@ -3363,7 +3582,8 @@ def main() -> int:
     global opencode_server
     opencode_server = OpenCodeServer(root, port=4096)
     if opencode_server.start():
-        print(f"OpenCode Server - http://127.0.0.1:{opencode_server.port}/")
+        print(f"OpenCode Server - http://127.0.0.1:{opencode_server.port}/ "
+              f"({format_startup_duration(time.perf_counter() - started_at)})")
     else:
         print("ATTENTION : OpenCode Server non disponible (opencode serve introuvable).")
         opencode_server = None
@@ -3379,7 +3599,22 @@ def main() -> int:
     except Exception as exc:
         print(f"ATTENTION : sync models.yaml impossible : {exc}")
 
-    print(f"Sayrhazi serveur - http://localhost:{args.port}/")
+    # Ne jamais réécrire le modèle d'une session : OpenCode est l'unique
+    # source de vérité (la TUI réapplique le dernier message utilisateur, la
+    # GUI suit la session). On avertit seulement une fiche qui cite un modèle
+    # absent du catalogue - jamais appliquée aux sessions.
+    try:
+        if opencode_server is not None:
+            catalog = _catalog_model_ids()
+            for fiche in sorted((root / ".opencode" / "agent").glob("*.md")):
+                full, _short = agent_model(root, fiche.stem)
+                if full and catalog and full not in catalog:
+                    print(f"ATTENTION : {fiche.name} : modèle inconnu du catalogue OpenCode ({full}).")
+    except Exception:
+        pass
+
+    print(f"Sayrhazi serveur - http://localhost:{args.port}/ "
+          f"({format_startup_duration(time.perf_counter() - started_at)})")
     print(f"Racine : {root}")
     print(f"Moteur : {len(usable)} étape(s) automatique(s)")
     print("Ctrl+C pour arrêter.")

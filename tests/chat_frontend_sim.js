@@ -206,6 +206,7 @@ const elements = {
 let fetchLog = [];
 let messagesPayload = { ok: true, messages: [] };
 let infoPayload = null; // null => {ok: true} (aucun revert)
+let currentModelPayload = null; // null => {ok: true} (catalogue indisponible)
 
 function jsonResponse(payload) {
   return Promise.resolve({
@@ -286,6 +287,7 @@ const ctx = {
       });
     }
     if (u.indexOf("/messages") >= 0) return jsonResponse(messagesPayload);
+    if (u.indexOf("/api/chat/current-model") >= 0) return jsonResponse(currentModelPayload || { ok: true });
     if (u.indexOf("prompt_async") >= 0) { opencodeApplyRevertCommit(); return jsonResponse({ ok: true }); }
     if (u.indexOf("/api/chat/session") === 0) return jsonResponse({ ok: true, session_id: "ses_a" });
     return jsonResponse({ ok: true });
@@ -314,7 +316,14 @@ const ctx = {
     }, 200);
   },
     mockEventSources,    mockEventSources: mockEventSources,
-  localStorage: { getItem: () => null, setItem() {} },
+  localStorage: (function () {
+    const store = {};
+    return {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: (k) => { delete store[k]; },
+    };
+  })(),
   sessionStorage: (function () {
     const store = new Map();
     return {
@@ -578,15 +587,60 @@ function resetChatState() {
   infoPayload = null;
   inputEl.value = "bonjour";
   ctx.selectComposerModel({ providerID: "google", modelID: "gemini-2.5-pro", name: "Gemini 2.5 Pro", providerName: "Google", free: false, variant: "high" });
-  const stashedModel = vm.runInContext("JSON.parse(sessionStorage.getItem('sayrhazi.model') || 'null')", ctx);
-  check("modele selectionne persiste dans le stash", stashedModel && stashedModel.modelID, "gemini-2.5-pro");
+  const stashedModel = vm.runInContext("JSON.parse(sessionStorage.getItem('sayrhazi.model.ses_a') || 'null')", ctx);
+  check("modele selectionne persiste dans le stash de la session", stashedModel && stashedModel.modelID, "gemini-2.5-pro");
   check("variante selectionnee persistee dans le stash", stashedModel && stashedModel.variant, "high");
+  const persistPosts = fetchLog.filter((f) => f.method === "POST" && f.url.indexOf("/api/chat/session/ses_a/model") >= 0);
+  check("le modele choisi est enregistre dans la session OpenCode", persistPosts.length >= 1, true);
   await ctx.sendChatMessage();
   const modelPosts = fetchLog.filter((f) => f.method === "POST" && f.url.indexOf("prompt_async") >= 0);
   const modelBody = modelPosts.length ? JSON.parse(modelPosts[modelPosts.length - 1].body || "{}") : {};
   check("prompt_async contient le modele choisi", modelBody.model, { providerID: "google", modelID: "gemini-2.5-pro" });
   check("prompt_async contient la variante", modelBody.variant, "high");
-  vm.runInContext("sessionStorage.removeItem('sayrhazi.model');", ctx);
+  vm.runInContext("sessionStorage.removeItem('sayrhazi.model.ses_a');", ctx);
+
+  // 12b. Le choix du box ne survit pas à un changement de fiche ; tant que la
+  // fiche ne change pas, il reste prioritaire. La résolution (fiche récente vs
+  // discussion) est décidée par le serveur, testée côté Python.
+  resetChatState();
+  messagesPayload = { ok: true, messages: [] };
+  infoPayload = null;
+  vm.runInContext("selectedModel = { providerID: 'google', modelID: 'vieux', name: 'Vieux', fiche: '' };", ctx);
+  const modelPayload = (fiche, discussion, source) => ({
+    ok: true,
+    source: source,
+    model: { providerID: "opencode", modelID: discussion, name: discussion, providerName: "OpenCode" },
+    agentModel: { providerID: "opencode", modelID: fiche, name: fiche, providerName: "OpenCode" },
+  });
+  currentModelPayload = modelPayload("big-pickle", "seaglass-alpha-free", "session");
+  await ctx.refreshComposerModel();
+  check("choix sans version de fiche : ignore",
+    ctx.composerModel().modelID, "seaglass-alpha-free");
+  ctx.selectComposerModel({ providerID: "google", modelID: "gemini-2.5-pro", name: "Gemini 2.5 Pro", providerName: "Google" });
+  await ctx.refreshComposerModel();
+  check("choix sous la fiche courante : conserve",
+    ctx.composerModel().modelID, "gemini-2.5-pro");
+  currentModelPayload = modelPayload("tidepool-alpha-free", "seaglass-alpha-free", "session");
+  await ctx.refreshComposerModel();
+  check("fiche modifiee : le choix du box est invalide",
+    ctx.composerModel().modelID, "seaglass-alpha-free");
+
+  // 12c. L'envoi relit la résolution juste avant : un changement survenu
+  // pendant que la discussion est ouverte est pris en compte sans la rouvrir.
+  resetChatState();
+  messagesPayload = { ok: true, messages: [] };
+  infoPayload = null;
+  inputEl.value = "bonjour";
+  vm.runInContext("selectedModel = null;", ctx);
+  currentModelPayload = modelPayload("big-pickle", "seaglass-alpha-free", "session");
+  await ctx.refreshComposerModel();
+  currentModelPayload = modelPayload("big-pickle", "tidepool-alpha-free", "message");
+  await ctx.sendChatMessage();
+  const sendPosts = fetchLog.filter((f) => f.method === "POST" && f.url.indexOf("prompt_async") >= 0);
+  const sendBody = sendPosts.length ? JSON.parse(sendPosts[sendPosts.length - 1].body || "{}") : {};
+  check("envoi : la resolution a jour est transmise sans rouvrir la discussion",
+    sendBody.model, { providerID: "opencode", modelID: "tidepool-alpha-free" });
+  currentModelPayload = null;
 
   // 13. Question SSE : le bandeau s'affiche avec onglets + options
   resetChatState();

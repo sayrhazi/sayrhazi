@@ -349,6 +349,69 @@ class TestRevertRoutes(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertIsNone(fake.prompt_payloads[0]["model"])
 
+    def test_current_model_expose_la_fiche_et_la_resolution(self):
+        agent_dir = self._root / ".opencode" / "agent"
+        agent_dir.mkdir(parents=True, exist_ok=True)
+        (agent_dir / "bamse.md").write_text(
+            "---\nmodel: opencode/big-pickle\n---\n", encoding="utf-8")
+        status, data = self._get("/api/chat/current-model?agent=bamse")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["source"], "agent")
+        self.assertEqual(data["model"]["modelID"], "big-pickle")
+        self.assertEqual(data["agentModel"]["modelID"], "big-pickle")
+
+    def test_current_model_suit_le_dernier_message_de_la_session(self):
+        agent_dir = self._root / ".opencode" / "agent"
+        agent_dir.mkdir(parents=True, exist_ok=True)
+        (agent_dir / "bamse.md").write_text(
+            "---\nmodel: opencode/big-pickle\n---\n", encoding="utf-8")
+
+        class WithModel(FakeOpenCode):
+            def get_session(self, session_id, directory=""):
+                return 200, {"id": session_id,
+                             "model": {"providerID": "opencode", "id": "seaglass-alpha-free"}}
+
+            def get_messages(self, session_id):
+                return 200, [{"info": {
+                    "role": "user",
+                    "model": {"providerID": "opencode", "modelID": "beam-free"}}}]
+
+        previous = sayrhazi_serveur.opencode_server
+        sayrhazi_serveur.opencode_server = WithModel()
+        try:
+            status, data = self._get("/api/chat/current-model?agent=bamse&session=ses_test")
+        finally:
+            sayrhazi_serveur.opencode_server = previous
+        self.assertEqual(status, 200)
+        self.assertEqual(data["source"], "message")
+        self.assertEqual(data["model"]["modelID"], "beam-free")
+        self.assertEqual(data["agentModel"]["modelID"], "big-pickle")
+
+    def test_switch_model_route_passe_par_l_api_opencode(self):
+        class SwitchOpenCode(FakeOpenCode):
+            def __init__(self):
+                super().__init__()
+                self.switched = []
+
+            def switch_model(self, session_id, provider_id, model_id):
+                self.switched.append((session_id, provider_id, model_id))
+                return 204, {}
+
+        fake = SwitchOpenCode()
+        previous = sayrhazi_serveur.opencode_server
+        sayrhazi_serveur.opencode_server = fake
+        try:
+            status, data = self._post("/api/chat/session/ses_test/model",
+                                      {"providerID": "opencode",
+                                       "modelID": "tidepool-alpha-free"})
+        finally:
+            sayrhazi_serveur.opencode_server = previous
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(fake.switched,
+                         [("ses_test", "opencode", "tidepool-alpha-free")])
+
     def test_catalog_shape_free_first_opencode_first(self):
         previous_urlopen = sayrhazi_serveur.urllib.request.urlopen
 

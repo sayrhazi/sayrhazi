@@ -113,6 +113,14 @@ Le relais distingue deux cas pour alimenter le bandeau au-dessus du composer :
   et réapparaît au rechargement de la discussion si le dernier message assistant
   porte `info.error`.
 
+Piège connu : un `file` part de média texte (`text/markdown`, `text/plain`, ...)
+présent n'importe où dans l'historique de la session fait échouer la requête upstream
+(`AI_UnsupportedFunctionalityError: 'file part media type ...' functionality not
+supported`) sur les modèles qui n'acceptent que texte/image/PDF - même si le message
+courant est du texte simple. Sayrhazi envoie donc les contenus texte en `text`
+part (seuls image et PDF restent des `file` parts) ; les anciennes sessions qui en
+contiennent doivent être revertées ou remplacées.
+
 ## Deux architectures possibles
 
 ### A - le front-end consomme les événements natifs

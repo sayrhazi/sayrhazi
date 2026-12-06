@@ -1,3 +1,12 @@
+## 0.17.4 - 2026-11-28
+
+- Chat : mentions `@fichier` et pièces jointes `+` restent des références textuelles (jamais le contenu dans la bulle) ; la puce est retransmise, persiste et se restaure au revert. Les contenus texte partent en `text` part (tronqués à 100 000 caractères) pour les modèles qui n'acceptent que texte/image/PDF ; images et PDF restent des `file` parts.
+- Chat : bouton d'expand/collapse des outils restauré ; bandeaux d'erreur upstream avec délai `retrying in` formaté et bouton stop actif pendant retry/erreur.
+- Modèle de discussion : la GUI suit la session OpenCode comme la TUI (la modification la plus récente gagne entre fiche et discussion) ; le box est mémorisé par discussion et un changement est enregistré dans la session via `POST /api/session/{id}/model` ; le serveur ne réécrit plus le modèle des sessions au démarrage.
+- `~/.opencode/agent` reflète les fiches par défaut du noyau ; au démarrage, une fiche citant un modèle inconnu du catalogue OpenCode est signalée.
+- Démarrage : durée écoulée affichée sur les lignes `OpenCode Server` et `Sayrhazi serveur` (`850 ms`, `12 s`, `1 min 05 s`).
+- Template `AGENTS.md` : encodage UTF-8 propre, règles de versionnement déplacées vers le noyau, section Git (interdiction de commit/push sans autorisation).
+
 ## 0.17.3 - 2026-11-28
 
 - Suppression du hook `postinstall` (vérification d'environnement) : évite l'avertissement npm `allowScripts` lors de `npm install -g sayrhazi`. Le lanceur `bin/sayrhazi.js` signale déjà l'absence de Python ; `node bin/check-env.js` reste disponible manuellement.
