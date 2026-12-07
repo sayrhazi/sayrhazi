@@ -2243,6 +2243,46 @@ class TestChatSessionApi(unittest.TestCase):
         self.assertIn("notes.md", body["parts"][1]["text"])
         self.assertIn("contenu", body["parts"][1]["text"])
 
+    def test_mention_avec_plage_de_lignes(self):
+        """@fichier#3-5 n'envoie que les lignes 3 à 5 (1-based, fin incluse)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "notes.txt").write_text(
+                "contenu-1\ncontenu-2\ncontenu-3\ncontenu-4\ncontenu-5\ncontenu-6\n",
+                encoding="utf-8")
+            sc, _ = self.server.prompt_async(
+                "ses_abc", "@notes.txt#3-5 lis", "bamse", tmp,
+                attachments=[{"path": "notes.txt", "startLine": 3, "endLine": 5}],
+                root=Path(tmp))
+        self.assertEqual(sc, 204)
+        texte = _StubOpenCodeHandler.calls[-1]["body"]["parts"][1]["text"]
+        self.assertIn("lignes 3-5", texte)
+        for present in ("contenu-3", "contenu-4", "contenu-5"):
+            self.assertIn(present, texte)
+        for absent in ("contenu-1", "contenu-2", "contenu-6"):
+            self.assertNotIn(absent, texte)
+
+    def test_mention_ligne_unique_et_plage_ouverte(self):
+        """#N = une ligne ; #N- = de N à la fin (comme la TUI)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "notes.txt").write_text(
+                "ligne-un\nligne-deux\nligne-trois\n", encoding="utf-8")
+            self.server.prompt_async(
+                "ses_abc", "@notes.txt#2", "bamse", tmp,
+                attachments=[{"path": "notes.txt", "startLine": 2, "endLine": 2}],
+                root=Path(tmp))
+            texte_unique = _StubOpenCodeHandler.calls[-1]["body"]["parts"][1]["text"]
+            self.server.prompt_async(
+                "ses_abc", "@notes.txt#2-", "bamse", tmp,
+                attachments=[{"path": "notes.txt", "startLine": 2, "endLine": None}],
+                root=Path(tmp))
+            texte_ouvert = _StubOpenCodeHandler.calls[-1]["body"]["parts"][1]["text"]
+        self.assertIn("lignes 2-2", texte_unique)
+        self.assertIn("ligne-deux", texte_unique)
+        self.assertNotIn("ligne-un", texte_unique)
+        self.assertNotIn("ligne-trois", texte_unique)
+        self.assertIn("lignes 2-3", texte_ouvert)
+        self.assertIn("ligne-trois", texte_ouvert)
+
     def test_piece_jointe_texte_tronquee(self):
         """Un texte énorme est tronqué avec une note explicite."""
         import base64
@@ -2281,6 +2321,7 @@ class TestDiscussionModel(unittest.TestCase):
         patterns = [
             r"^def _fiche_mtime_ms\(.*?(?=\n^def |\n^class |\Z)",
             r"^def resolve_discussion_model\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def _translate_opencode_event\(.*?(?=\n^def |\n^class |\Z)",
             r"^def format_startup_duration\(.*?(?=\n^def |\n^class |\Z)",
         ]
         for pattern in patterns:
@@ -2374,6 +2415,22 @@ class TestDiscussionModel(unittest.TestCase):
             self.assertEqual(
                 self.ns["resolve_discussion_model"](Path(tmp), "bamse", "ses_a"),
                 ("opencode", "beam-free", "message"))
+
+    def test_delta_de_raisonnement_identifie(self):
+        """Le champ d'origine du delta est transmis : reasoning != text."""
+        def delta(field):
+            return self.ns["_translate_opencode_event"](
+                {"type": "message.part.delta",
+                 "properties": {"sessionID": "ses_a", "messageID": "msg_1",
+                                "partID": "prt_1", "field": field,
+                                "delta": "morceau"}},
+                "ses_a")
+
+        raisonnement = delta("reasoning")
+        self.assertEqual(raisonnement["kind"], "text_delta")
+        self.assertEqual(raisonnement["field"], "reasoning")
+        self.assertEqual(raisonnement["delta"], "morceau")
+        self.assertEqual(delta("text")["field"], "text")
 
     def test_duree_de_demarrage(self):
         fmt = self.ns["format_startup_duration"]

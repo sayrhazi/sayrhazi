@@ -369,7 +369,10 @@ class TestRevertRoutes(unittest.TestCase):
 
         class WithModel(FakeOpenCode):
             def get_session(self, session_id, directory=""):
+                # Activité de session plus récente que la fiche : la
+                # discussion gagne (règle « la modification la plus récente »).
                 return 200, {"id": session_id,
+                             "time": {"updated": 9999999999999},
                              "model": {"providerID": "opencode", "id": "seaglass-alpha-free"}}
 
             def get_messages(self, session_id):

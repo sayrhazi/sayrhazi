@@ -1845,6 +1845,27 @@ td.etat {
   min-width: 0;
 }
 
+/* Raisonnement masqué : seul l'indicateur d'activité est affiché. */
+.reasoning-header.reasoning-indicator {
+  cursor: default;
+  justify-content: flex-start;
+  border-radius: 0.45rem;
+}
+
+.reasoning-done-mark {
+  color: var(--accent);
+  font-size: 0.75rem;
+  line-height: 1;
+  flex: none;
+}
+
+.chat-spinner.tool-spinner {
+  width: 0.7rem;
+  height: 0.7rem;
+  border-width: 1.5px;
+  margin-right: 0.1rem;
+}
+
 .reasoning-content {
   padding: 0.65rem 0.85rem;
   background: rgba(0, 0, 0, 0.3);
