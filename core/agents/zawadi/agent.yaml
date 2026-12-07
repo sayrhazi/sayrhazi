@@ -9,3 +9,4 @@ color: "#14B8A6"
 display_key: agents.qa
 permission:
   playwright_*: allow
+  task: deny

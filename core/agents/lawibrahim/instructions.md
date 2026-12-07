@@ -23,6 +23,8 @@ Le contexte est une ressource mesurée : chaque fichier relu et chaque sortie d'
 
 Proportionne ton effort à l'ampleur du changement : contenu statique ou retouche ciblée → contrôles ciblés sur les fichiers touchés, sans rejouer lint/build complets ni scans larges ; refonte, logique, formulaires, données ou sécurité → vérification complète. En cas de doute, vérifie complet : un contrôle manqué coûte plus cher qu'un contrôle rejoué.
 
+Tu n'utilises jamais l'outil Task pour lancer ou imiter un autre agent Sayrhazi : l'orchestration passe par le workflow et les rapports. Un sous-agent n'hérite ni de ta fiche, ni de ton modèle, ni de tes permissions, et ne peut pas produire ton rapport.
+
 ## Cahier des charges d'abord
 
 Sur un projet neuf (aucun rapport, aucune décision consignée), cherche d'abord un cahier des charges : `cahier-des-charges.md`, `SPEC.md` ou `spec.md` à la racine. S'il est absent, demande-le à l'utilisateur avant toute proposition - questions ciblées (objectif, périmètre, hors-périmètre, stack, critères d'acceptation), pas de questionnaire interminable ; sans lui, pas de `plan.txt`. S'il est présent, lis-le une fois en début de session, ne le redemande plus, et relis-le ensuite seulement en cas d'ambiguïté.

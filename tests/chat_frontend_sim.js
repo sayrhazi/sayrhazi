@@ -169,6 +169,7 @@ const questionBodyEl = makeEl("div");
 const questionDismissEl = makeEl("button");
 const usageRingEl = makeEl("div");
 const usageRingTextEl = makeEl("span");
+const usageTokensEl = makeEl("span");
 const usageRingFgEl = makeEl("circle");
 usageRingFgEl.classList.add("chat-usage-ring-fg");
 usageRingEl.querySelector = (sel) => sel === ".chat-usage-ring-fg" ? usageRingFgEl : null;
@@ -198,6 +199,7 @@ const elements = {
   "question-foot-dismiss": questionDismissEl,
   "chat-usage-ring": usageRingEl,
   "chat-usage-ring-text": usageRingTextEl,
+  "chat-usage-tokens": usageTokensEl,
   // Floating model tooltip : créé à la volée par ensureFloatTooltip()
   // (via document.body.appendChild), reconnue via id.
   // Not registered here (the mock document tree tracks them through createElement)
@@ -207,6 +209,8 @@ let fetchLog = [];
 let messagesPayload = { ok: true, messages: [] };
 let infoPayload = null; // null => {ok: true} (aucun revert)
 let currentModelPayload = null; // null => {ok: true} (catalogue indisponible)
+let childrenPayload = null;    // null => aucun sous-agent listé
+let statusPayload = null;      // null => aucun statut de session
 
 function jsonResponse(payload) {
   return Promise.resolve({
@@ -288,6 +292,8 @@ const ctx = {
     }
     if (u.indexOf("/messages") >= 0) return jsonResponse(messagesPayload);
     if (u.indexOf("/api/chat/current-model") >= 0) return jsonResponse(currentModelPayload || { ok: true });
+    if (u.indexOf("/children") >= 0) return jsonResponse(childrenPayload || { ok: true, children: [] });
+    if (u.indexOf("/api/chat/session-status") >= 0) return jsonResponse(statusPayload || { ok: true, statuses: {} });
     if (u.indexOf("prompt_async") >= 0) { opencodeApplyRevertCommit(); return jsonResponse({ ok: true }); }
     if (u.indexOf("/api/chat/session") === 0) return jsonResponse({ ok: true, session_id: "ses_a" });
     return jsonResponse({ ok: true });
@@ -1000,6 +1006,9 @@ function resetChatState() {
   resetChatState();
   messagesPayload = { ok: true, messages: [] };
   infoPayload = null;
+  vm.runInContext("updateUsageRing(87, 87000, 100000);", ctx);
+  check("anneau : pourcentage affiche", usageRingTextEl.textContent, "87%");
+  check("anneau : tokens en format compact", usageTokensEl.textContent, "(87.0K)");
   try {
     await vm.runInContext(`
       new Promise(function (resolve, reject) {
@@ -1019,13 +1028,15 @@ function resetChatState() {
   resetChatState();
   try {
     const reasonLive = ctx.renderAgentItemHtml(
-      { kind: "reasoning", text: "I should think step by step in English", duration: "" }, "agent");
-    check("reasoning : contenu présent mais replié",
-      reasonLive.indexOf("reasoning-content") >= 0 && reasonLive.indexOf("display:none") >= 0, true);
-    check("reasoning : dépliable comme avant",
-      reasonLive.indexOf("reasoning-toggle") >= 0, true);
+      { kind: "reasoning", text: "Court.", duration: "" }, "agent");
+    check("reasoning court : visible sans chevron",
+      reasonLive.indexOf("display:none") < 0 && reasonLive.indexOf("reasoning-toggle") < 0, true);
     check("reasoning : indicateur affiché",
       reasonLive.indexOf("chat-spinner") >= 0, true);
+    const reasonLong = ctx.renderAgentItemHtml(
+      { kind: "reasoning", text: "x".repeat(150), duration: "" }, "agent");
+    check("reasoning long : replié et dépliable",
+      reasonLong.indexOf("display:none") >= 0 && reasonLong.indexOf("reasoning-toggle") >= 0, true);
     const reasonDone = ctx.renderAgentItemHtml(
       { kind: "reasoning", text: "fini", duration: "2s" }, "agent");
     check("reasoning terminé : plus de spinner",
@@ -1060,10 +1071,85 @@ function resetChatState() {
     check("colorisation : bloc de code préservé",
       ctx.colorizeKeywords("```\nEn attente\n```\nEn attente"),
       "```\nEn attente\n```\n<span class=\"kw-attente\">En attente</span>");
+    const chargement = ctx.chatPlaceholder("Chargement de la session...", true);
+    check("placeholder de chargement : spinner et texte",
+      chargement.indexOf("chat-spinner") >= 0 && chargement.indexOf("Chargement de la session...") >= 0, true);
+
+    // Outil Task : ligne en direct du sous-agent, puis bilan.
+    vm.runInContext(`
+      subagentStreams['ses_child_x'] = { source: null, retry: 0, timer: null };
+      subagentState['ses_child_x'] = {
+        agent: 'general', description: 'Run Hadji review', status: 'running',
+        tools: [{ part_id: 'p1', tool: 'bash', state: 'running', label: 'Bash yarn verify:security' }],
+      };
+    `, ctx);
+    const taskLive = ctx.renderAgentItemHtml({
+      kind: "tool", tool: "task", state: "running",
+      subagent: { session_id: "ses_child_x", agent: "general", description: "Run Hadji review", status: "running" },
+    }, "agent");
+    check("task : ligne du sous-agent en direct",
+      taskLive.indexOf("Bash yarn verify:security") >= 0, true);
+    const taskDone = ctx.renderAgentItemHtml({
+      kind: "tool", tool: "task", state: "completed", duration: "2m 14s",
+      subagent: { session_id: "ses_child_x", agent: "general", description: "Run Hadji review", status: "completed" },
+    }, "agent");
+    check("task terminé : outils et durée",
+      taskDone.indexOf("1 outil(s)") >= 0 && taskDone.indexOf("2m 14s") >= 0, true);
+    ctx.handleSubagentStreamEvent("ses_child_y", {
+      kind: "part", item: { kind: "tool", part_id: "p2", tool: "read", file: "a.ts", state: "running" },
+    });
+    check("sous-agent : outil ajouté depuis le flux",
+      vm.runInContext("subagentState['ses_child_y'].tools[0].label", ctx), "read a.ts");
+
+    // Un Task terminé compte ses outils depuis l'historique de l'enfant
+    // (pas seulement depuis le flux, qui peut être ouvert trop tard).
+    messagesPayload = { ok: true, messages: [
+      { items: [{ kind: "tool", part_id: "seed1", tool: "bash", file: "x.sh", state: "completed" }] },
+    ] };
+    ctx.renderAgentItemHtml({
+      kind: "tool", tool: "task", state: "completed", duration: "1m",
+      subagent: { session_id: "ses_seed", parent_id: "ses_parent_seed", agent: "general",
+                  description: "Tâche", status: "completed" },
+    }, "agent");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    check("task terminé : outils relus depuis l'historique",
+      vm.runInContext("subagentState['ses_seed'].tools.length", ctx), 1);
+
+    // Position parmi les sous-agents frères (General 2/3 de la TUI).
+    childrenPayload = { ok: true, children: [
+      { id: "ses_seed", time: { created: 1 } },
+      { id: "ses_autre", time: { created: 2 } },
+    ] };
+    ctx.renderAgentItemHtml({
+      kind: "tool", tool: "task", state: "completed",
+      subagent: { session_id: "ses_seed", parent_id: "ses_parent_pos", agent: "general",
+                  description: "Tâche", status: "completed" },
+    }, "agent");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    check("task : position parmi les sous-agents",
+      vm.runInContext("subagentState['ses_seed'].siblingCount", ctx), 2);
   } catch (e) {
     console.error("indicateurs sim err:", e);
     check("indicateurs raisonnement/outil", false, true);
   }
+
+  // 22. Statut d'exécution global : l'indicateur suit un agent même hors écran
+  resetChatState();
+  statusPayload = { ok: true, statuses: { ses_a: { type: "busy" } } };
+  await ctx.refreshRunningSessions();
+  check("statut en cours lu au chargement",
+    vm.runInContext("runningSessions['ses_a']", ctx), "busy");
+  ctx.handleSessionEvent({ type: "session.status", properties: { sessionID: "ses_a", status: { type: "idle" } } });
+  check("statut idle effacé",
+    vm.runInContext("runningSessions['ses_a'] || ''", ctx), "");
+  check("bouton stop retiré à la fin", sendBtnEl.textContent, "↑");
+  await ctx.refreshRunningSessions(); // le statut serveur peut être en retard
+  check("un statut en retard ne rallume pas l'indicateur",
+    vm.runInContext("runningSessions['ses_a'] || ''", ctx), "");
+  ctx.handleSessionEvent({ type: "session.status", properties: { sessionID: "ses_a", status: { type: "busy" } } });
+  check("un nouveau run rallume l'indicateur",
+    vm.runInContext("runningSessions['ses_a']", ctx), "busy");
+  statusPayload = null;
 
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");
 })();

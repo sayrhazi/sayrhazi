@@ -7,3 +7,5 @@ mode: primary
 model: opencode/big-pickle
 color: "#EF4444"
 display_key: agents.security
+permission:
+  task: deny

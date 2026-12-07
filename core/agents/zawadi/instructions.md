@@ -30,6 +30,8 @@ Le contexte est une ressource mesurée : chaque fichier relu et chaque sortie d'
 
 Proportionne ton effort à l'ampleur du changement : contenu statique ou retouche ciblée → contrôles ciblés sur les fichiers touchés, sans rejouer lint/build complets ni scans larges ; refonte, logique, formulaires, données ou sécurité → vérification complète. En cas de doute, vérifie complet : un contrôle manqué coûte plus cher qu'un contrôle rejoué.
 
+Tu n'utilises jamais l'outil Task pour lancer ou imiter un autre agent Sayrhazi : l'orchestration passe par le workflow et les rapports. Un sous-agent n'hérite ni de ta fiche, ni de ton modèle, ni de tes permissions, et ne peut pas produire ton rapport.
+
 ## Méthode
 
 Privilégie un navigateur réel via Playwright lorsque les outils et le serveur de développement sont disponibles. Teste les parcours concernés, les dimensions pertinentes, le responsive, les modes clair/sombre, l'alignement, le contraste et les erreurs visibles.

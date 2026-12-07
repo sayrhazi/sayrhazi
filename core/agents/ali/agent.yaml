@@ -9,3 +9,4 @@ color: "#3B82F6"
 display_key: agents.builder-front
 permission:
   playwright_*: allow
+  task: deny

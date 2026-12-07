@@ -139,6 +139,15 @@
 
       <!-- Colonne droite : discussion -->
       <main class="chat-main">
+        <div class="chat-subagent-bar" id="chat-subagent-bar" hidden>
+          <button type="button" id="chat-subagent-back">← Retour à la discussion</button>
+          <span class="chat-subagent-nav">
+            <button type="button" id="chat-subagent-prev" title="Sous-agent précédent">←</button>
+            <span id="chat-subagent-pos"></span>
+            <button type="button" id="chat-subagent-next" title="Sous-agent suivant">→</button>
+          </span>
+          <span class="chat-subagent-label" id="chat-subagent-label"></span>
+        </div>
         <div class="chat-conversation" id="chat-conversation">
           <div class="chat-empty">Sélectionnez une session à gauche pour commencer la discussion, ou créez une nouvelle session.</div>
         </div>
@@ -191,6 +200,7 @@
             <div class="chat-composer-bar">
               <button id="chat-attach-btn" title="Joindre" aria-label="Joindre">+</button>
               <button class="chat-composer-model" id="chat-composer-model" type="button" title="Modèle et fournisseur de l'agent - cliquer pour changer" aria-haspopup="dialog"></button>
+              <span class="chat-usage-tokens" id="chat-usage-tokens" title="Tokens utilisés"></span>
               <div class="chat-usage-ring" id="chat-usage-ring" title="Usage du contexte" aria-label="Usage du contexte">
                 <svg viewBox="0 0 36 36" class="chat-usage-ring-svg">
                   <circle class="chat-usage-ring-bg" cx="18" cy="18" r="15.915" />

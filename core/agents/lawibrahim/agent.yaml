@@ -7,3 +7,5 @@ mode: primary
 model: opencode/big-pickle
 color: "#8B5CF6"
 display_key: agents.architect
+permission:
+  task: deny
