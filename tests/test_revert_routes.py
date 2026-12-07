@@ -415,6 +415,39 @@ class TestRevertRoutes(unittest.TestCase):
         self.assertEqual(fake.switched,
                          [("ses_test", "opencode", "tidepool-alpha-free")])
 
+    def test_children_route_relaie_les_sous_agents(self):
+        class WithChildren(FakeOpenCode):
+            def list_children(self, session_id, directory=""):
+                return 200, [{"id": "ses_enfant",
+                              "title": "Run Hadji review (@general subagent)",
+                              "agent": "general"}]
+
+        previous = sayrhazi_serveur.opencode_server
+        sayrhazi_serveur.opencode_server = WithChildren()
+        try:
+            status, data = self._get("/api/chat/session/ses_test/children")
+        finally:
+            sayrhazi_serveur.opencode_server = previous
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["children"][0]["id"], "ses_enfant")
+        self.assertEqual(data["children"][0]["agent"], "general")
+
+    def test_session_status_route(self):
+        class WithStatuses(FakeOpenCode):
+            def list_statuses(self, directory=""):
+                return 200, {"ses_a": {"type": "busy"}, "ses_b": {"type": "idle"}}
+
+        previous = sayrhazi_serveur.opencode_server
+        sayrhazi_serveur.opencode_server = WithStatuses()
+        try:
+            status, data = self._get("/api/chat/session-status")
+        finally:
+            sayrhazi_serveur.opencode_server = previous
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["statuses"]["ses_a"]["type"], "busy")
+
     def test_catalog_shape_free_first_opencode_first(self):
         previous_urlopen = sayrhazi_serveur.urllib.request.urlopen
 

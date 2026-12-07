@@ -180,6 +180,8 @@ Le modèle d'une discussion appartient à la session OpenCode : le serveur ne le
 
 Les discussions sont ouvertes en bas (dernier message visible). Supprimer une discussion efface aussi les sessions enfants d'OpenCode - la suppression passe par l'endpoint natif `DELETE /session/:id`. Le renommage automatique du titre utilise l'agent natif `title` d'OpenCode, déclenché par le premier message utilisateur.
 
+Pour un outil `Task`, le bloc affiche le sous-agent en direct (outil en cours, position X/N, nombre d'outils, durée) : le compte est relu dans l'historique de la session enfant et complété par un flux SSE dédié. Un clic ouvre sa transcription, avec navigation ←/→ entre sous-agents, retour à la discussion parente et saisie masquée pour ne pas écrire dans une session de sub-agent. La liste native des enfants reste disponible via `GET /session/{id}/children`.
+
 ## Services séparés
 
 Les agents produisent des rapports ; les serveurs (`yarn dev` × 2) sont des processus persistants du projet, gérés par `runtimes/opencode/scripts/services.py` (installé dans `.opencode/`, jamais mélangé au moteur) : `start` (refusé si port occupé), `stop` (arbre complet), `status`, `logs`, `restart` explicite uniquement. Santé vérifiée par HTTP, logs vers `history/services-<nom>.log`, PID dans `state/`. Redémarrage jamais automatique : un arrêt peut être volontaire. Les agents utilisent `runtime.local_url` tel quel et ne (re)démarrent ni ne tuent jamais un serveur : un serveur absent est une limite signalée, pas une action.

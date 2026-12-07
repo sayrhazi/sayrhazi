@@ -363,6 +363,15 @@ class OpenCodeServer:
         """Liste les sessions OpenCode d'un répertoire."""
         return self._request("GET", "/session" + self._directory_query(directory))
 
+    def list_children(self, session_id: str, directory: str = "") -> tuple[int, Optional[dict]]:
+        """Sessions enfants d'une session (sous-agents lancés par l'outil Task)."""
+        return self._request("GET", f"/session/{session_id}/children"
+                             + self._directory_query(directory))
+
+    def list_statuses(self, directory: str = "") -> tuple[int, Optional[dict]]:
+        """Statut d'exécution des sessions ({id: {type: idle|busy|retry}})."""
+        return self._request("GET", "/session/status" + self._directory_query(directory))
+
     def delete_session(self, session_id: str, directory: str = "") -> tuple[int, Optional[dict]]:
         """Supprime une session via l'endpoint natif DELETE /session/{id}.
 
@@ -1534,8 +1543,7 @@ def _part_to_item(payload, ctx, part_id=""):
     `ctx` est un dict mis à jour en place (créé par l'appelant pour chaque
     message) :
 
-      {"pending_reasoning": None|dict,   # raisonnement vide en attente d'un texte
-       "items": [], "tools_list": [],    # éléments structurés du message
+      {"items": [], "tools_list": [],    # éléments structurés du message
        "raw_parts": [], "text_parts": [], # parts bruts et textes d'affichage
        "part_starts": [], "part_ends": []} # bornes time.start/end des parts
 
@@ -1575,23 +1583,24 @@ def _part_to_item(payload, ctx, part_id=""):
             ctx["part_ends"].append(tinfo.get("end"))
 
     if ptype == "reasoning":
-        # Un raisonnement vide annonce que le "Thought" de l'agent est
-        # dans le part text suivant (modèles sans raisonnement natif).
-        ctx["pending_reasoning"] = {
+        # Comme la TUI : un part reasoning est un raisonnement, point. Le texte
+        # qui suit reste un texte visible (jamais absorbé dans le reasoning).
+        # Un raisonnement sans texte mais avec metadata est « opaque »
+        # (fournisseur qui chiffre le raisonnement) : la TUI affiche quand
+        # même « Thought · durée », donc on garde l'item.
+        opaque = bool(payload.get("metadata")) and not ptext
+        if not ptext and not opaque:
+            return None
+        item = {
+            "kind": "reasoning",
+            "text": ptext,
             "duration": _format_duration(payload),
+            "native": True,
+            "opaque": opaque,
         }
-        if ptext:
-            item = {
-                "kind": "reasoning",
-                "text": ptext,
-                "duration": ctx["pending_reasoning"]["duration"],
-                "native": True,
-            }
-            item["part_id"] = part_id
-            ctx["items"].append(item)
-            ctx["pending_reasoning"] = None
-            return item
-        return None
+        item["part_id"] = part_id
+        ctx["items"].append(item)
+        return item
 
     if ptype in ("step-start", "step-finish"):
         return None
@@ -1616,19 +1625,6 @@ def _part_to_item(payload, ctx, part_id=""):
         return item
 
     if ptype == "text" and ptext:
-        if ctx["pending_reasoning"] is not None:
-            # C'est le "Thought" de l'agent : le raisonnement est vide,
-            # ce texte est un preambule (naturel = False).
-            item = {
-                "kind": "reasoning",
-                "text": ptext,
-                "duration": ctx["pending_reasoning"]["duration"],
-                "native": False,
-            }
-            item["part_id"] = part_id
-            ctx["items"].append(item)
-            ctx["pending_reasoning"] = None
-            return item
         item = {"kind": "text", "text": ptext}
         item["part_id"] = part_id
         ctx["items"].append(item)
@@ -1636,9 +1632,6 @@ def _part_to_item(payload, ctx, part_id=""):
         return item
 
     if ptype in ("tool", "file"):
-        # Un outil in invalide le "Thought" en attente : le texte qui suivra
-        # est la reponse finale de l'agent, pas un raisonnement.
-        ctx["pending_reasoning"] = None
         tool_name = str(payload.get("tool") or ptype.upper())
         file_path = str(payload.get("filename") or payload.get("file") or payload.get("file_path") or payload.get("path") or "")
         file_url = str(payload.get("url") or "")
@@ -1808,6 +1801,19 @@ def _part_to_item(payload, ctx, part_id=""):
             "error": str(payload.get("error") or ""),
             "duration": _format_duration(payload),
         }
+        # Outil Task : la session enfant (sous-agent) est exposée pour que la
+        # GUI puisse suivre son activité en direct et l'ouvrir, comme la TUI.
+        if tool_name.lower() == "task":
+            meta = metadata if isinstance(metadata, dict) else {}
+            inp = input_data if isinstance(input_data, dict) else {}
+            tool_item["subagent"] = {
+                "session_id": str(meta.get("sessionId") or ""),
+                "parent_id": str(meta.get("parentSessionId") or ""),
+                "agent": str(inp.get("subagent_type") or ""),
+                "description": str(inp.get("description") or ""),
+                "title": str(payload.get("title") or ""),
+                "status": call_state,
+            }
         tool_item["part_id"] = part_id
         ctx["items"].append(tool_item)
         ctx["tools_list"].append(tool_item)
@@ -1956,8 +1962,7 @@ def _translate_opencode_event(event, session_id):
     if event_type == "message.part.updated":
         part = props.get("part") or {}
         part_id = str(part.get("id") or "")
-        ctx = {"pending_reasoning": None,
-               "items": [], "tools_list": [],
+        ctx = {"items": [], "tools_list": [],
                "raw_parts": [], "text_parts": [],
                "part_starts": [], "part_ends": []}
         item = _part_to_item(part, ctx, part_id)
@@ -1973,8 +1978,7 @@ def _translate_opencode_event(event, session_id):
 
 
 def _fresh_part_ctx():
-    return {"pending_reasoning": None,
-            "items": [], "tools_list": [],
+    return {"items": [], "tools_list": [],
             "raw_parts": [], "text_parts": [],
             "part_starts": [], "part_ends": []}
 
@@ -2078,6 +2082,10 @@ class ServerHandler(_mod.Handler):
                 session_id = parts[4]
                 self._handle_chat_pending(session_id)
                 return
+            if len(parts) >= 6 and parts[5].split("?")[0] == "children":
+                session_id = parts[4]
+                self._handle_chat_session_children(session_id)
+                return
             else:
                 self._handle_chat_session_get()
                 return
@@ -2089,6 +2097,9 @@ class ServerHandler(_mod.Handler):
             return
         if self.path.startswith("/api/chat/current-model"):
             self._handle_chat_current_model()
+            return
+        if self.path == "/api/chat/session-status":
+            self._handle_chat_session_status()
             return
         if self.path == "/api/chat/event":
             self._handle_chat_event()
@@ -2490,6 +2501,33 @@ class ServerHandler(_mod.Handler):
         parts = self.path.split("/")
         return str(parts[4]) if len(parts) >= 6 else ""
 
+    def _handle_chat_session_children(self, session_id: str) -> None:
+        """GET /api/chat/session/:id/children - sous-agents (sessions enfants).
+
+        Pass-through de `GET /session/{id}/children` d'OpenCode : Sayrhazi ne
+        filtre ni ne stocke rien, il relaie la liste native.
+        """
+        root = ServerHandler.project_root
+        global opencode_server
+        if opencode_server is None:
+            self._send_json({"ok": False, "message": "OpenCode Server non disponible"}, status=503)
+            return
+        sc, result = opencode_server.list_children(session_id, str(root))
+        if sc != 200 or not isinstance(result, list):
+            self._send_json({
+                "ok": False, "session_id": session_id,
+                "message": "Liste des sous-agents indisponible",
+                "error": (result or {}).get("error") if isinstance(result, dict) else None,
+            }, status=sc if sc in (400, 404) else 500)
+            return
+        children = [{
+            "id": str(child.get("id") or ""),
+            "title": str(child.get("title") or ""),
+            "agent": str(child.get("agent") or ""),
+            "time": child.get("time") or {},
+        } for child in result if isinstance(child, dict)]
+        self._send_json({"ok": True, "session_id": session_id, "children": children})
+
     def _handle_chat_session_revert(self) -> None:
         """POST /api/chat/session/:id/revert - revert natif d'OpenCode.
 
@@ -2771,6 +2809,26 @@ class ServerHandler(_mod.Handler):
                            if agent_provider.strip() and agent_model_id.strip() else None),
         })
 
+    def _handle_chat_session_status(self) -> None:
+        """GET /api/chat/session-status - statut des sessions du projet.
+
+        Pass-through de `GET /session/status` d'OpenCode : la GUI s'en sert
+        pour afficher « l'agent est en cours » même après un rechargement ou
+        un déplacement vers un autre agent.
+        """
+        root = ServerHandler.project_root
+        global opencode_server
+        if opencode_server is None:
+            self._send_json({"ok": False, "message": "OpenCode Server non disponible"}, status=503)
+            return
+        sc, result = opencode_server.list_statuses(str(root))
+        if sc != 200 or not isinstance(result, dict):
+            self._send_json({"ok": False, "statuses": {},
+                             "message": "Statut des sessions indisponible"},
+                            status=sc if sc in (400, 404) else 500)
+            return
+        self._send_json({"ok": True, "statuses": result})
+
     def _handle_chat_find_file(self) -> None:
         """GET /api/chat/find-file?query=<q>&type=file|directory&limit=<n> - autocomplétion @.
 
@@ -3042,7 +3100,6 @@ class ServerHandler(_mod.Handler):
                     }
 
             ctx = {
-                "pending_reasoning": None,
                 "items": [], "tools_list": [],
                 "raw_parts": [], "text_parts": [],
                 "part_starts": [], "part_ends": [],

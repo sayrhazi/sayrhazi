@@ -75,7 +75,16 @@ let agentReplyWatch = null;
 // Le flux SSE /api/chat/stream les met à jour en place ; le rechargement
 // complet fait autorité.
 let remoteMessages = {};
+
+// Suivi des sous-agents lancés par l'outil Task : chaque Task ouvre une
+// session enfant, suivie en direct comme dans la TUI.
+let subagentState = {};    // childId -> {agent, description, status, tools, duration, seeded}
+let subagentStreams = {};  // childId -> {source, retry, timer}
+let subagentSiblings = {}; // parentId -> [childId] dans l'ordre de création
+let subagentNav = null;    // {parentId, ids, index, currentId} quand on consulte un sous-agent
+let subagentParent = null; // {id, title} quand on consulte un sous-agent
 let sessionStreamSource = null;
+let sessionStreamSessionId = null;
 let sessionStreamRetry = 0;
 let sessionStreamRetryTimer = null;
 // Dernier signal `session.idle` reçu par session (OpenCode signale la fin de
@@ -85,6 +94,10 @@ let sessionIdleAt = {};
 // Streaming actif (agent génère des tokens/parts). Le bouton d'arrêt n'est
 // activable qu'après l'arrivée du premier delta d'agent.
 let sessionStreaming = {};
+// Sessions en cours d'exécution ({id: "busy"|"retry"}), connues par le flux
+// d'événements global et par /api/chat/session-status : permet d'afficher
+// « l'agent est en cours » même après déplacement ou rechargement.
+let runningSessions = {};
 
 function isStopAvailable(sessionId) {
   return !!sessionStreaming[sessionId || currentSessionId];
@@ -521,6 +534,14 @@ function showAgent(agentFile) {
 
 /* --- Chat avec les agents (deux panneaux : sessions | discussion) --- */
 
+// Message centré du panneau de discussion, avec spinner optionnel.
+function chatPlaceholder(text, withSpinner) {
+  return '<div class="chat-empty">' +
+    (withSpinner ? '<span class="chat-spinner" aria-hidden="true"></span>' : '') +
+    '<span>' + esc(text) + '</span>' +
+    '</div>';
+}
+
 function showChat(agentFile) {
 
   // Guard : ne pas afficher le chat si on n'est pas sur la vue chat
@@ -578,7 +599,8 @@ function showChat(agentFile) {
   stopAgentReplyWatch();
   const conv = document.getElementById("chat-conversation");
   if (conv) {
-    conv.innerHTML = '<div class="chat-empty">Sélectionnez une session à gauche pour commencer la discussion, ou créez une nouvelle session.</div>';
+    conv.innerHTML = chatPlaceholder(
+      "Sélectionnez une session à gauche pour commencer la discussion, ou créez une nouvelle session.", false);
   }
 
   // Charger la liste des sessions dans le panneau gauche, puis ouvrir
@@ -589,7 +611,7 @@ function showChat(agentFile) {
     if (!chatSessions.length) return;
     const container = document.getElementById("chat-conversation");
     if (container) {
-      container.innerHTML = '<div class="chat-empty">Chargement de la session...</div>';
+      container.innerHTML = chatPlaceholder("Chargement de la session...", true);
     }
     loadSessionMessages(chatSessions[0].session, chatSessions[0].title);
   });
@@ -655,6 +677,7 @@ async function fetchChatSessions(agentFile) {
       item.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
+        if (subagentParent) { subagentParent = null; renderSubagentBar(); }
         loadSessionMessages(m.session, m.title);
       });
       // Menu contextuel : suppression de la discussion.
@@ -1170,6 +1193,7 @@ function disconnectSessionStream() {
     try { sessionStreamSource.close(); } catch (e) { /* ignore */ }
     sessionStreamSource = null;
   }
+  sessionStreamSessionId = null;
   sessionStreamRetry = 0;
 }
 
@@ -1320,6 +1344,10 @@ function handleSessionStreamEvent(ev) {
     // Reprise après une boucle de retry : le bandeau disparaît dès la reprise.
     maybeShowResumedBanner();
   }
+  // L'anneau de contexte suit le streaming (throttlé à un appel /info/1,5 s).
+  if (ev.kind === "part" || ev.kind === "text_delta" || ev.kind === "message") {
+    scheduleUsageRingRefresh(currentSessionId);
+  }
 
   if (ev.kind === "part") {
     if (isCompactionMessage(ev.messageID)) return;
@@ -1435,6 +1463,8 @@ function handleSessionStreamEvent(ev) {
   if (ev.kind === "idle" || ev.kind === "done") {
     // Retirer la session courante de l'ensemble des sessions en cours.
     if (currentSessionId) {
+      delete runningSessions[currentSessionId];
+      sessionIdleAt[currentSessionId] = Date.now();
       workingSessions.delete(currentSessionId);
       sessionStreaming[currentSessionId] = false;
     }
@@ -1480,6 +1510,7 @@ function handleSessionStreamEvent(ev) {
 // Ouvre la connexion SSE /api/chat/stream pour la session, avec réessai.
 function connectSessionStream(sessionId) {
   disconnectSessionStream();
+  sessionStreamSessionId = sessionId;
   sessionStreamSource = new EventSource("/api/chat/stream?session_id=" + encodeURIComponent(sessionId));
   sessionStreamSource.onopen = function () { sessionStreamRetry = 0; };
   sessionStreamSource.onmessage = function (e) {
@@ -2468,6 +2499,61 @@ function disconnectSessionEvents() {
   }
 }
 
+// Lit le statut d'exécution des sessions du projet (après rechargement ou
+// changement d'agent) : l'indicateur « en cours » ne dépend plus du seul flux
+// SSE de la discussion ouverte.
+async function refreshRunningSessions() {
+  try {
+    const resp = await fetch("/api/chat/session-status");
+    if (!resp.ok) return;
+    const data = await resp.json().catch(function () { return {}; });
+    const statuses = (data && data.statuses) || {};
+    runningSessions = {};
+    Object.keys(statuses).forEach(function (sid) {
+      const type = String((statuses[sid] || {}).type || "");
+      // Une session déjà vue idle localement n'est pas rallumée par un
+      // statut serveur en retard ; un vrai nouveau run émettra `busy`.
+      if (type && type !== "idle" && !sessionIdleAt[sid]) runningSessions[sid] = type;
+    });
+    applyRunningStateToCurrent();
+  } catch (err) { /* silencieux : l'état connu reste affiché */ }
+}
+
+// Fin de tour : efface tous les marqueurs locaux pour que l'indicateur et le
+// bouton stop disparaissent immédiatement, sans attendre un refresh.
+function markSessionIdle(sessionId) {
+  if (!sessionId) return;
+  delete runningSessions[sessionId];
+  sessionIdleAt[sessionId] = Date.now();
+  sessionStreaming[sessionId] = false;
+  workingSessions.delete(sessionId);
+  if (sessionId === currentSessionId) {
+    hideAgentWorkingIndicator();
+    setSendButtonState("send");
+    updateSendButtonAvailability();
+  }
+}
+
+// Aligne l'indicateur « L'agent est en cours » et le bouton stop sur la
+// discussion ouverte, en reconnectant son flux SSE si elle tourne encore.
+function applyRunningStateToCurrent() {
+  const sessionId = currentSessionId;
+  if (!sessionId) return;
+  const enCours = !!runningSessions[sessionId]
+    || !!sessionStreaming[sessionId]
+    || workingSessions.has(sessionId);
+  if (enCours) {
+    showAgentWorkingIndicator(sessionId);
+    setSendButtonState("stop");
+    sessionStreaming[sessionId] = true;
+    if (sessionStreamSessionId !== sessionId) connectSessionStream(sessionId);
+  } else {
+    hideAgentWorkingIndicator();
+    setSendButtonState("send");
+    sessionStreaming[sessionId] = false;
+  }
+}
+
 // Format des événements OpenCode 1.19 : {id, type, properties: {...}}.
 function handleSessionEvent(data) {
   if (!data || !data.type) return;
@@ -2506,9 +2592,26 @@ function handleSessionEvent(data) {
     return;
   }
 
+  if (data.type === "session.status") {
+    // Statut d'exécution global : alimente l'indicateur quel que soit l'agent
+    // affiché, y compris pour un run lancé depuis un autre onglet ou la TUI.
+    const status = props.status || {};
+    const type = String(status.type || "");
+    if (sessionId) {
+      if (!type || type === "idle") {
+        markSessionIdle(sessionId);
+      } else {
+        runningSessions[sessionId] = type;
+        delete sessionIdleAt[sessionId]; // nouveau run : il peut être réaffiché
+        if (sessionId === currentSessionId) applyRunningStateToCurrent();
+      }
+    }
+    return;
+  }
+
   if (data.type === "session.idle") {
     // OpenCode signale la fin de tour : l'agent a fini de répondre.
-    if (sessionId) sessionIdleAt[sessionId] = Date.now();
+    markSessionIdle(sessionId);
     return;
   }
 
@@ -2751,6 +2854,9 @@ async function loadSessionMessages(sessionId, sessionTitle) {
     }
   }
   if (switching) {
+    // Quitter une discussion coupe le suivi des sous-agents ouverts ; il sera
+    // reconnecté au retour, quand le bloc Task sera rendu de nouveau.
+    if (typeof disconnectAllSubagentStreams === "function") disconnectAllSubagentStreams();
     const switchInput = document.getElementById("chat-message-input");
     if (switchInput) {
       switchInput.value = "";
@@ -2763,11 +2869,14 @@ async function loadSessionMessages(sessionId, sessionTitle) {
     selectedModel = readModelStash(sessionId);
     refreshComposerModel();
     updateSendButtonAvailability();
+    applyRunningStateToCurrent();
+    refreshRunningSessions();
   }
   // Rouvrir (ou ouvrir) une discussion : on relit en bas (dernier message).
   chatStickToBottom = true;
   const conv = document.getElementById("chat-conversation");
   if (!conv) return;
+  if (switching) conv.innerHTML = chatPlaceholder("Chargement de la session...", true);
   try {
     const infoPromise = fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/info")
       .then(r => (r.ok ? r.json() : null))
@@ -3993,6 +4102,278 @@ function toRelativePath(file) {
 }
 
 // Rend un outil individuel (badge + fichier + contenu) dans un bloc agent.
+// ---------------------------------------------------------------------------
+// Sous-agents (outil Task) : chaque Task ouvre une session enfant. On suit son
+// activité en direct et on la résume comme la TUI :
+//   General Task · Run Hadji review
+//   ↳ Bash yarn --cwd backend verify:security
+//   └ 12 outil(s) · 2m 14s
+// Un clic ouvre la session enfant dans le panneau de discussion.
+// ---------------------------------------------------------------------------
+function subagentToolLabel(item) {
+  var tool = String(item.tool || "Outil");
+  var label = String(item.file || "");
+  if (!label && item.tool_content) {
+    label = String(item.tool_content).split("\n")[0].replace(/^\$\s*/, "");
+  }
+  if (!label && item.params) label = String(item.params);
+  var text = label ? tool + " " + label : tool;
+  return text.slice(0, 90);
+}
+
+function upsertSubagentTool(childId, item) {
+  if (!childId || !item || !item.part_id) return;
+  var st = subagentState[childId] || (subagentState[childId] = { tools: [] });
+  if (!st.tools) st.tools = [];
+  var index = -1;
+  for (var i = 0; i < st.tools.length; i++) {
+    if (st.tools[i].part_id === item.part_id) { index = i; break; }
+  }
+  var entry = {
+    part_id: item.part_id,
+    tool: String(item.tool || ""),
+    state: String(item.state || ""),
+    label: subagentToolLabel(item),
+  };
+  if (index >= 0) st.tools[index] = entry; else st.tools.push(entry);
+}
+
+function renderSubagentLines(childId) {
+  var st = subagentState[childId] || { tools: [] };
+  var agent = st.agent ? st.agent.charAt(0).toUpperCase() + st.agent.slice(1) : "General";
+  var position = (st.siblingIndex && st.siblingCount)
+    ? " (" + st.siblingIndex + "/" + st.siblingCount + ")" : "";
+  var html = '<div class="subagent-title">' + esc(agent + " Task") +
+    (st.description ? ' <span class="subagent-sep">\u00b7</span> ' + esc(st.description) : '') +
+    '</div>';
+  var tools = st.tools || [];
+  var status = String(st.status || "");
+  if (status === "running" || status === "pending") {
+    var current = null;
+    for (var i = tools.length - 1; i >= 0; i--) {
+      if (tools[i].state === "running" || tools[i].state === "completed" || !tools[i].state) {
+        current = tools[i];
+        break;
+      }
+    }
+    if (current) {
+      html += '<div class="subagent-line">\u21b3 ' + esc(current.label) + position + '</div>';
+    } else if (tools.length) {
+      html += '<div class="subagent-line">\u21b3 ' + tools.length + ' outil(s)' + position + '</div>';
+    }
+  } else if (status === "completed") {
+    html += '<div class="subagent-line subagent-line--done">\u2514 ' + tools.length +
+      ' outil(s)' + (st.duration ? ' \u00b7 ' + esc(st.duration) : '') + position + '</div>';
+  } else if (status === "error") {
+    html += '<div class="subagent-line subagent-line--error">\u2514 erreur' + position + '</div>';
+  }
+  return html;
+}
+
+function refreshSubagentBlocks(childId) {
+  var nodes = document.querySelectorAll('[data-child-session="' + cssEscape(childId) + '"] .subagent-content');
+  nodes.forEach(function (node) { node.innerHTML = renderSubagentLines(childId); });
+}
+
+function renderSubagentBlock(t) {
+  var sub = t.subagent || {};
+  var childId = String(sub.session_id || "");
+  var st = childId ? subagentState[childId] : null;
+  if (!st) st = subagentState[childId] = { tools: [] };
+  if (sub.agent) st.agent = sub.agent;
+  if (sub.description) st.description = sub.description;
+  if (sub.status) st.status = sub.status;
+  if (t.duration) st.duration = t.duration;
+  // Le compte d'outils vient de l'historique de l'enfant, même terminé :
+  // le flux seul raterait les outils produits avant son ouverture.
+  if (childId && !st.seeded && !st.seeding) seedSubagentTools(childId);
+  if (sub.parent_id) loadSubagentSiblings(String(sub.parent_id));
+  if (childId && (st.status === "running" || st.status === "pending")) {
+    ensureSubagentStream(childId);
+  } else if (childId) {
+    disconnectSubagentStream(childId);
+  }
+  return '<div class="subagent-block" data-child-session="' + esc(childId) + '"' +
+    (childId ? ' role="button" tabindex="0" title="Voir le sous-agent"' : '') + '>' +
+    '<div class="subagent-content">' + renderSubagentLines(childId) + '</div>' +
+    '</div>';
+}
+
+function ensureSubagentStream(childId) {
+  if (!childId || subagentStreams[childId]) return;
+  subagentStreams[childId] = { source: null, retry: 0, timer: null };
+  openSubagentStream(childId);
+}
+
+function openSubagentStream(childId) {
+  var slot = subagentStreams[childId];
+  if (!slot || typeof EventSource === "undefined") return;
+  var source = new EventSource("/api/chat/stream?session_id=" + encodeURIComponent(childId));
+  slot.source = source;
+  source.onopen = function () { slot.retry = 0; };
+  source.onmessage = function (e) {
+    var ev;
+    try { ev = JSON.parse(e.data); } catch (err) { return; }
+    handleSubagentStreamEvent(childId, ev);
+  };
+  source.onerror = function () {
+    try { source.close(); } catch (err) { /* ignore */ }
+    slot.source = null;
+    slot.retry = (slot.retry || 0) + 1;
+    if (slot.retry <= 3) {
+      slot.timer = setTimeout(function () { openSubagentStream(childId); }, 3000);
+    }
+  };
+  seedSubagentTools(childId);
+}
+
+function disconnectSubagentStream(childId) {
+  var slot = subagentStreams[childId];
+  if (!slot) return;
+  if (slot.timer) clearTimeout(slot.timer);
+  if (slot.source) { try { slot.source.close(); } catch (err) { /* ignore */ } }
+  delete subagentStreams[childId];
+}
+
+function disconnectAllSubagentStreams() {
+  Object.keys(subagentStreams).forEach(disconnectSubagentStream);
+}
+
+// Amorçage : relit les messages déjà produits par l'enfant (avant le flux ou
+// après coup, pour un Task terminé). Le compteur ne dépend donc pas du moment
+// où la page a été ouverte.
+async function seedSubagentTools(childId) {
+  var st = subagentState[childId];
+  if (!st || st.seeded || st.seeding) return;
+  st.seeding = true;
+  try {
+    var response = await fetch("/api/chat/session/" + encodeURIComponent(childId) + "/messages");
+    if (!response.ok) return;
+    var data = await response.json();
+    (data.messages || []).forEach(function (message) {
+      (message.items || []).forEach(function (item) {
+        if (item && item.kind === "tool") upsertSubagentTool(childId, item);
+      });
+    });
+    st.seeded = true;
+    refreshSubagentBlocks(childId);
+  } catch (err) {
+    /* silencieux : le flux prendra le relais */
+  } finally {
+    st.seeding = false;
+  }
+}
+
+// Position du sous-agent parmi ses frères (General 2/3 de la TUI).
+function loadSubagentSiblings(parentId) {
+  if (!parentId || subagentSiblings[parentId]) return;
+  subagentSiblings[parentId] = []; // évite les appels en boucle
+  fetch("/api/chat/session/" + encodeURIComponent(parentId) + "/children")
+    .then(function (response) { return response.ok ? response.json() : null; })
+    .then(function (data) {
+      var ids = ((data && data.children) || [])
+        .filter(function (child) { return child && child.id; })
+        .sort(function (a, b) {
+          return Number((a.time || {}).created || 0) - Number((b.time || {}).created || 0);
+        })
+        .map(function (child) { return child.id; });
+      subagentSiblings[parentId] = ids;
+      ids.forEach(function (id, index) {
+        var st = subagentState[id] || (subagentState[id] = { tools: [] });
+        st.siblingIndex = index + 1;
+        st.siblingCount = ids.length;
+        refreshSubagentBlocks(id);
+      });
+      if (subagentNav && subagentNav.parentId === parentId) {
+        subagentNav.ids = ids;
+        var index = ids.indexOf(subagentNav.currentId);
+        if (index >= 0) subagentNav.index = index;
+        renderSubagentBar();
+      }
+    })
+    .catch(function () { delete subagentSiblings[parentId]; });
+}
+
+function handleSubagentStreamEvent(childId, ev) {
+  if (!ev || !ev.kind) return;
+  var st = subagentState[childId] || (subagentState[childId] = { tools: [] });
+  if (ev.kind === "part" && ev.item && ev.item.kind === "tool") {
+    upsertSubagentTool(childId, ev.item);
+  }
+  refreshSubagentBlocks(childId);
+}
+
+function renderSubagentBar() {
+  var bar = document.getElementById("chat-subagent-bar");
+  var label = document.getElementById("chat-subagent-label");
+  if (!bar) return;
+  if (!subagentParent) { bar.hidden = true; return; }
+  bar.hidden = false;
+  var ids = (subagentNav && subagentNav.ids) || [];
+  var pos = document.getElementById("chat-subagent-pos");
+  var prev = document.getElementById("chat-subagent-prev");
+  var next = document.getElementById("chat-subagent-next");
+  if (pos) pos.textContent = ids.length > 1 ? (subagentNav.index + 1) + "/" + ids.length : "";
+  if (prev) prev.disabled = ids.length < 2;
+  if (next) next.disabled = ids.length < 2;
+  if (label) {
+    label.textContent = subagentParent.title
+      ? "Sous-agent de : " + subagentParent.title
+      : "Sous-agent";
+  }
+}
+
+// Quitter/masquer la saisie quand on consulte un sous-agent : on n'écrit pas
+// dans la session d'un sub-agent (la TUI masque aussi le prompt).
+function setSubagentView(on) {
+  var composer = document.getElementById("chat-composer");
+  if (composer) composer.style.display = on ? "none" : "";
+  var input = document.getElementById("chat-message-input");
+  if (input) input.disabled = !!on;
+}
+
+function openSubagent(childId, title) {
+  if (!childId) return;
+  if (!subagentParent) {
+    subagentParent = { id: currentSessionId, title: currentSessionLabel() };
+  }
+  var parentId = subagentParent.id || "";
+  if (!subagentNav || subagentNav.parentId !== parentId) {
+    subagentNav = { parentId: parentId, ids: subagentSiblings[parentId] || [],
+                    index: 0, currentId: childId };
+  }
+  subagentNav.currentId = childId;
+  var index = subagentNav.ids.indexOf(childId);
+  if (index >= 0) subagentNav.index = index;
+  loadSubagentSiblings(parentId);
+  setSubagentView(true);
+  renderSubagentBar();
+  var st = subagentState[childId] || {};
+  loadSessionMessages(childId, st.description || title || "Sous-agent");
+}
+
+function navigateSubagent(delta) {
+  if (!subagentNav || !subagentNav.ids || subagentNav.ids.length < 2) return;
+  var count = subagentNav.ids.length;
+  var next = (subagentNav.index + delta + count) % count;
+  var childId = subagentNav.ids[next];
+  subagentNav.index = next;
+  subagentNav.currentId = childId;
+  var st = subagentState[childId] || {};
+  loadSessionMessages(childId, st.description || "Sous-agent");
+  renderSubagentBar();
+}
+
+function closeSubagent() {
+  if (!subagentParent) return;
+  var parent = subagentParent;
+  subagentParent = null;
+  subagentNav = null;
+  setSubagentView(false);
+  renderSubagentBar();
+  if (parent.id) loadSessionMessages(parent.id, parent.title);
+}
+
 function renderToolBlock(t) {
   var toolName = (t.tool || "Tool").charAt(0).toUpperCase() + (t.tool || "Tool").slice(1).toLowerCase();
   var file = toRelativePath(t.file || "");
@@ -4014,6 +4395,11 @@ function renderToolBlock(t) {
       '<div class="tool-error-content" style="display:none;">' +
       '<div style="white-space:pre-wrap; font-family:Fira Code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:#ef4444; padding:0.6rem; background:#1a1a1a; border:1px solid #333; border-radius:0.35rem; margin-top:0.4rem; font-size:12px;">' + esc(errorMsg) + '</div>' +
       '</div>';
+  }
+
+  // Outil Task : session enfant (sous-agent) suivie et résumée comme la TUI.
+  if (toolName === "Task" && t.subagent) {
+    return renderSubagentBlock(t);
   }
 
   var isDiffTool = (toolName === "Edit" || toolName === "Write" || toolName === "Patch");
@@ -4070,6 +4456,17 @@ function wireAgentBlock(div) {
     }
   });
   setupToolContentToggles(div);
+  div.querySelectorAll(".subagent-block[data-child-session]").forEach(function (block) {
+    if (block.dataset.wired) return;
+    block.dataset.wired = "1";
+    var open = function () {
+      openSubagent(block.getAttribute("data-child-session"), "");
+    };
+    block.addEventListener("click", open);
+    block.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    });
+  });
   applySyntaxHighlight(div);
 }
 
@@ -4102,26 +4499,27 @@ function renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider
 function renderAgentItemHtml(item, role) {
   var partId = item.part_id ? ' data-part-id="' + esc(item.part_id) + '"' : '';
   if (item.kind === "reasoning") {
-    // Le raisonnement reste replié par défaut (souvent en anglais) : un
-    // indicateur d'activité s'affiche, et le texte reste consultable en
-    // dépliant l'en-tête comme avant.
+    // Comme la TUI : un raisonnement court (ou sans corps) reste visible et
+    // n'a pas de chevron ; un raisonnement long est replié par défaut avec un
+    // indicateur d'activité, et reste dépliable.
     var agentName = (selectedChatAgent ? getAgentDisplayName(selectedChatAgent) : "Agent");
     var enCours = !item.duration;
-    var hasText = String(item.text || "").length > 0;
+    var texte = String(item.text || "");
+    var foldable = texte.length >= REASONING_FOLD_MIN_CHARS;
     return '<div class="agent-item agent-item--reasoning"' + partId + '>' +
-      '<div class="reasoning-header ' + (hasText ? 'reasoning-foldable' : 'reasoning-indicator') + '"' +
-        (hasText ? ' style="cursor:pointer;"' : '') + '>' +
+      '<div class="reasoning-header ' + (foldable ? 'reasoning-foldable' : 'reasoning-indicator') + '"' +
+        (foldable ? ' style="cursor:pointer;"' : '') + '>' +
         (enCours
           ? '<span class="chat-spinner" aria-hidden="true"></span>'
           : '<span class="reasoning-done-mark" aria-hidden="true">\u2713</span>') +
         '<span class="reasoning-label">' + esc(agentName) +
           (enCours ? ' réfléchit…' : ' a réfléchi') +
           (item.duration ? ' · ' + item.duration : '') + '</span>' +
-        (hasText ? '<span class="reasoning-toggle">\u25BC</span>' : '') +
+        (foldable ? '<span class="reasoning-toggle">\u25BC</span>' : '') +
       '</div>' +
-      (hasText
-        ? '<div class="reasoning-content" style="display:none;">' +
-          '<div class="reasoning-body">' + renderChatMarkdown(item.text, role) + '</div>' +
+      (texte
+        ? '<div class="reasoning-content"' + (foldable ? ' style="display:none;"' : '') + '>' +
+          '<div class="reasoning-body">' + renderChatMarkdown(texte, role) + '</div>' +
           '</div>'
         : '') +
     '</div>';
@@ -5503,6 +5901,13 @@ function initChatInput() {
   }
   document.addEventListener("click", closeAttachPanelOnClickOutside);
   updateSendButtonAvailability();
+  const subagentBack = document.getElementById("chat-subagent-back");
+  if (subagentBack) subagentBack.addEventListener("click", closeSubagent);
+  const subagentPrev = document.getElementById("chat-subagent-prev");
+  if (subagentPrev) subagentPrev.addEventListener("click", function () { navigateSubagent(-1); });
+  const subagentNext = document.getElementById("chat-subagent-next");
+  if (subagentNext) subagentNext.addEventListener("click", function () { navigateSubagent(1); });
+  renderSubagentBar();
 
   // Chips de prompts de test retirées : la fonctionnalité question/permission est en place.
 
@@ -6001,14 +6406,24 @@ function cancelQuestion() {
 }
 
 // === Indicateur circulaire d'usage du contexte (à côté du bouton Envoyer) ===
+// Format compact comme la TUI : 87000 -> "87.0K", 1.2M -> "1.2M".
+function formatTokensCompact(n) {
+  var num = Number(n);
+  if (!Number.isFinite(num) || num <= 0) return "0.0K";
+  if (num >= 1000000) return (num / 1000000).toFixed(1) + "M";
+  return (num / 1000).toFixed(1) + "K";
+}
+
 function updateUsageRing(pct, tokens, limit) {
   const ring = document.getElementById("chat-usage-ring");
   const text = document.getElementById("chat-usage-ring-text");
+  const tokensEl = document.getElementById("chat-usage-tokens");
   const fg = ring ? ring.querySelector(".chat-usage-ring-fg") : null;
   if (!ring || !text || !fg) return;
   if (typeof pct !== "number" || !Number.isFinite(pct)) {
     fg.style.strokeDasharray = "0 100";
     text.textContent = "—";
+    if (tokensEl) { tokensEl.textContent = ""; tokensEl.classList.remove("has-usage"); }
     ring.classList.remove("has-usage");
     ring.title = "Usage du contexte : inconnu";
     return;
@@ -6016,9 +6431,30 @@ function updateUsageRing(pct, tokens, limit) {
   const clamped = Math.max(0, Math.min(100, pct));
   fg.style.strokeDasharray = clamped + " 100";
   text.textContent = Math.round(clamped) + "%";
+  if (tokensEl) {
+    tokensEl.textContent = "(" + formatTokensCompact(tokens) + ")";
+    tokensEl.classList.add("has-usage");
+    tokensEl.title = "Tokens utilisés" +
+      (limit ? " : " + Number(tokens || 0).toLocaleString("fr-FR")
+        + " / " + Number(limit).toLocaleString("fr-FR") : "");
+  }
   ring.classList.add("has-usage");
   ring.title = "Usage du contexte : " + Math.round(clamped) + " %" +
     (tokens ? " (" + tokens.toLocaleString("fr-FR") + " tok" + (limit ? " / " + limit.toLocaleString("fr-FR") : "") + ")" : "");
+}
+
+// Rafraîchit l'anneau au fil du streaming, sans dépasser un appel /info
+// toutes les 1,5 s (les événements part/text_delta arrivent très vite).
+var usageRingTimer = null;
+var usageRingLastRefresh = 0;
+function scheduleUsageRingRefresh(sessionId) {
+  if (!sessionId || usageRingTimer) return;
+  var wait = Math.max(0, 1500 - (Date.now() - usageRingLastRefresh));
+  usageRingTimer = setTimeout(function () {
+    usageRingTimer = null;
+    usageRingLastRefresh = Date.now();
+    refreshUsageRing(sessionId);
+  }, wait);
 }
 
 async function refreshUsageRing(sessionId) {

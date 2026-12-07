@@ -121,6 +121,18 @@ class TestRenderer(unittest.TestCase):
             self.assertIn("cahier-des-charges.md", text, base)
             self.assertIn("sans lui, pas de `plan.txt`", text, base)
 
+    def test_sous_agents_interdits(self):
+        """Les six agents primaires n'appellent pas de sous-agents (Task deny)."""
+        for trio in sorted((ROOT / "core" / "agents").iterdir()):
+            if not trio.is_dir():
+                continue
+            conf = (trio / "agent.yaml").read_text(encoding="utf-8")
+            self.assertIn("task: deny", conf, trio.name)
+            rendu = (ROOT / "runtimes" / "opencode" / "agents"
+                     / (trio.name + ".md")).read_text(encoding="utf-8")
+            self.assertIn("task: deny", rendu, trio.name)
+            self.assertIn("jamais l'outil Task", rendu, trio.name)
+
 
 class TestReport(unittest.TestCase):
     def test_templates_valides(self):
@@ -2198,6 +2210,22 @@ class TestChatSessionApi(unittest.TestCase):
         self.assertEqual(call["body"],
                          {"model": {"id": "big-pickle", "providerID": "opencode"}})
 
+    def test_liste_des_sessions_enfants(self):
+        """Les sous-agents sont lus via GET /session/{id}/children."""
+        sc, _ = self.server.list_children("ses_abc", "C:/tmp/projet")
+        self.assertEqual(sc, 200)
+        call = _StubOpenCodeHandler.calls[-1]
+        self.assertEqual(call["method"], "GET")
+        self.assertTrue(call["path"].startswith("/session/ses_abc/children?directory="))
+
+    def test_statut_des_sessions(self):
+        """Le statut d'exécution vient de GET /session/status."""
+        sc, _ = self.server.list_statuses("C:/tmp/projet")
+        self.assertEqual(sc, 200)
+        call = _StubOpenCodeHandler.calls[-1]
+        self.assertEqual(call["method"], "GET")
+        self.assertTrue(call["path"].startswith("/session/status?directory="))
+
     def test_piece_jointe_texte_envoyee_en_text_part(self):
         """Un fichier texte joint ne part jamais en file part.
 
@@ -2438,6 +2466,66 @@ class TestDiscussionModel(unittest.TestCase):
         self.assertEqual(fmt(12.4), "12 s")
         self.assertEqual(fmt(60), "1 min 00 s")
         self.assertEqual(fmt(65), "1 min 05 s")
+
+
+class TestPartConversion(unittest.TestCase):
+    """Conversion des parts OpenCode en items.
+
+    Comme la TUI : un part `reasoning` est un raisonnement, et le texte qui
+    suit reste un texte visible - il n'est jamais absorbé dans le reasoning.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import json as _json
+        import re as _re
+
+        srv = ROOT / "runtimes" / "opencode" / "scripts" / "sayrhazi-serveur.py"
+        source = srv.read_text(encoding="utf-8")
+        ns = {"json": _json, "re": _re, "os": os, "Path": Path,
+              "__name__": "sayrhazi_serveur_test"}
+        patterns = [
+            r"^def _format_ms\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def _format_duration\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def _part_to_item\(.*?(?=\n^def |\n^class |\Z)",
+        ]
+        for pattern in patterns:
+            match = _re.search(pattern, source, _re.S | _re.M)
+            if match is None:
+                raise AssertionError("bloc introuvable : " + pattern)
+            exec(compile(match.group(0), "srv", "exec"), ns)
+        cls.ns = ns
+
+    @staticmethod
+    def _ctx():
+        return {"items": [], "tools_list": [], "raw_parts": [],
+                "text_parts": [], "part_starts": [], "part_ends": []}
+
+    def test_reasoning_vide_n_absorbe_pas_le_texte(self):
+        ctx = self._ctx()
+        self.assertIsNone(self.ns["_part_to_item"](
+            {"type": "reasoning", "text": ""}, ctx, "prt_1"))
+        item = self.ns["_part_to_item"](
+            {"type": "text", "text": "Réponse visible"}, ctx, "prt_2")
+        self.assertEqual(item["kind"], "text")
+        self.assertEqual(item["text"], "Réponse visible")
+
+    def test_reasoning_avec_texte_reste_reasoning(self):
+        item = self.ns["_part_to_item"](
+            {"type": "reasoning", "text": "je réfléchis"}, self._ctx(), "prt_3")
+        self.assertEqual(item["kind"], "reasoning")
+        self.assertEqual(item["text"], "je réfléchis")
+
+    def test_reasoning_opaque_conserve(self):
+        """Sans texte mais avec metadata, le raisonnement reste affichable."""
+        item = self.ns["_part_to_item"](
+            {"type": "reasoning", "text": "", "metadata": {"chiffre": True},
+             "time": {"start": 1000, "end": 1800}},
+            self._ctx(), "prt_4")
+        self.assertEqual(item["kind"], "reasoning")
+        self.assertEqual(item["text"], "")
+        self.assertTrue(item["opaque"])
+        self.assertEqual(item["duration"], "800ms")
 
 
 class TestChatFrontEnd(unittest.TestCase):

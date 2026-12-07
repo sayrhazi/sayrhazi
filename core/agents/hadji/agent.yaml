@@ -7,3 +7,5 @@ mode: primary
 model: opencode/big-pickle
 color: "#F59E0B"
 display_key: agents.reviewer
+permission:
+  task: deny

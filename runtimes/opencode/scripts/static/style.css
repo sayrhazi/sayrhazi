@@ -460,7 +460,7 @@ td.etat {
   cursor: default;
   display: inline-flex;
   align-items: baseline;
-  gap: 0.2rem;
+  gap: 0.5rem;
   max-width: 100%;
 }
 
@@ -3351,3 +3351,89 @@ td.etat {
 .chat-usage-ring.has-usage .chat-usage-ring-text {
   color: var(--accent);
 }
+
+/* Nombre de tokens utilisés, à côté de l'anneau (format compact de la TUI). */
+.chat-usage-tokens {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.chat-usage-tokens.has-usage {
+  color: var(--accent);
+}
+
+/* === Sous-agents (outil Task) : resume en direct et navigation === */
+.subagent-block {
+  margin: 0.35rem 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-left: 3px solid var(--accent);
+  border-radius: 0.4rem;
+  background: rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+.subagent-block:hover { background: rgba(255, 255, 255, 0.05); }
+.subagent-title { font-size: 0.78rem; font-weight: 700; color: #e5e7eb; }
+.subagent-sep { color: var(--muted); }
+.subagent-line {
+  margin-top: 0.2rem;
+  font-family: Fira Code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.subagent-line--done { color: var(--accent); }
+.subagent-line--error { color: #ef4444; }
+
+.chat-subagent-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.8rem;
+  background: #1e293b;
+  border-bottom: 1px solid #334155;
+  font-size: 0.8rem;
+}
+.chat-subagent-bar[hidden] { display: none; }
+#chat-subagent-back {
+  border: 1px solid #334155;
+  background: transparent;
+  color: var(--accent);
+  border-radius: 0.3rem;
+  padding: 0.15rem 0.5rem;
+  cursor: pointer;
+}
+.chat-subagent-label { color: var(--muted); }
+
+/* Messages d'attente du panneau de discussion : centrés dans le layout. */
+.chat-conversation > .chat-empty {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  text-align: center;
+}
+
+.chat-conversation > .chat-empty .chat-spinner {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.chat-subagent-nav { display: inline-flex; align-items: center; gap: 0.35rem; }
+.chat-subagent-nav button {
+  border: 1px solid #334155;
+  background: transparent;
+  color: var(--accent);
+  border-radius: 0.3rem;
+  padding: 0.05rem 0.4rem;
+  cursor: pointer;
+}
+.chat-subagent-nav button:disabled { opacity: 0.35; cursor: default; }
+#chat-subagent-pos { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.75rem; }
