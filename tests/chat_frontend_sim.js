@@ -940,19 +940,20 @@ function resetChatState() {
   infoPayload = null;
   try {
     const matchData = vm.runInContext(`
-      buildMentionAttachments('debug @src/foo.ts please');
-      buildMentionAttachments('explique @docs/cli.md#20-50 en détails');
-      buildMentionAttachments('@src/README.md#42');
       ({
         single: buildMentionAttachments('debug @src/foo.ts please'),
         range:  buildMentionAttachments('explique @docs/cli.md#20-50 en détails'),
         line:   buildMentionAttachments('@src/README.md#42'),
+        open:   buildMentionAttachments('@src/README.md#7-'),
+        reverse: buildMentionAttachments('@src/README.md#10-3'),
         empty:  buildMentionAttachments('salut'),
       });
     `, ctx);
     check("mention simple détectée", matchData.single.map((a) => a.path), ["src/foo.ts"]);
-    check("plage de lignes détectée", matchData.range.map((a) => ({ path: a.path, endLine: a.endLine })), [{ path: "docs/cli.md", endLine: 50 }]);
-    check("ligne unique détectée", matchData.line.map((a) => a.endLine), [42]);
+    check("plage de lignes détectée", matchData.range.map((a) => ({ path: a.path, start: a.startLine, end: a.endLine })), [{ path: "docs/cli.md", start: 20, end: 50 }]);
+    check("ligne unique détectée", matchData.line.map((a) => ({ start: a.startLine, end: a.endLine })), [{ start: 42, end: 42 }]);
+    check("plage ouverte détectée", matchData.open.map((a) => ({ start: a.startLine, end: a.endLine })), [{ start: 7, end: undefined }]);
+    check("plage inversée = jusqu'à la fin", matchData.reverse.map((a) => ({ start: a.startLine, end: a.endLine })), [{ start: 10, end: undefined }]);
     check("texte sans mention", matchData.empty, []);
   } catch (e) {
     console.error("mentions sim err:", e);
@@ -1012,6 +1013,56 @@ function resetChatState() {
   } catch (e) {
     console.error("usage ring sim err:", e);
     check("usage ring nouvelle session", false, true);
+  }
+
+  // 21. Raisonnement masqué (indicateur seul) et indicateur d'outil en cours
+  resetChatState();
+  try {
+    const reasonLive = ctx.renderAgentItemHtml(
+      { kind: "reasoning", text: "I should think step by step in English", duration: "" }, "agent");
+    check("reasoning : contenu présent mais replié",
+      reasonLive.indexOf("reasoning-content") >= 0 && reasonLive.indexOf("display:none") >= 0, true);
+    check("reasoning : dépliable comme avant",
+      reasonLive.indexOf("reasoning-toggle") >= 0, true);
+    check("reasoning : indicateur affiché",
+      reasonLive.indexOf("chat-spinner") >= 0, true);
+    const reasonDone = ctx.renderAgentItemHtml(
+      { kind: "reasoning", text: "fini", duration: "2s" }, "agent");
+    check("reasoning terminé : plus de spinner",
+      reasonDone.indexOf("chat-spinner") < 0, true);
+    const toolRunning = ctx.renderAgentItemHtml(
+      { kind: "tool", tool: "bash", state: "running", tool_content: "$ ls" }, "agent");
+    check("outil en cours : indicateur affiché",
+      toolRunning.indexOf("chat-spinner") >= 0, true);
+    const toolDone = ctx.renderAgentItemHtml(
+      { kind: "tool", tool: "bash", state: "completed", tool_content: "$ ls" }, "agent");
+    check("outil terminé : pas d'indicateur",
+      toolDone.indexOf("chat-spinner") < 0, true);
+
+    // Delta de raisonnement en direct : il reste un raisonnement replié.
+    vm.runInContext("currentSessionId = 'ses_live'; remoteMessages = {};", ctx);
+    ctx.handleSessionStreamEvent({ kind: "message", messageID: "msg_live", role: "agent" });
+    ctx.handleSessionStreamEvent({ kind: "text_delta", messageID: "msg_live",
+      partID: "prt_live", field: "reasoning", delta: "I should think" });
+    check("delta de raisonnement : type reasoning",
+      vm.runInContext("remoteMessages['msg_live'].items[0].kind", ctx), "reasoning");
+    ctx.handleSessionStreamEvent({ kind: "message", messageID: "msg_live2", role: "agent" });
+    ctx.handleSessionStreamEvent({ kind: "text_delta", messageID: "msg_live2",
+      partID: "prt_live2", field: "text", delta: "Bonjour" });
+    check("delta de texte : type text",
+      vm.runInContext("remoteMessages['msg_live2'].items[0].kind", ctx), "text");
+
+    // La colorisation des mots-clés ne doit jamais entrer dans le code,
+    // sinon le HTML est échappé et affiché en clair.
+    check("colorisation : code inline préservé",
+      ctx.colorizeKeywords("`VALIDE` puis VALIDE"),
+      "`VALIDE` puis <span class=\"kw-valide\">VALIDE</span>");
+    check("colorisation : bloc de code préservé",
+      ctx.colorizeKeywords("```\nEn attente\n```\nEn attente"),
+      "```\nEn attente\n```\n<span class=\"kw-attente\">En attente</span>");
+  } catch (e) {
+    console.error("indicateurs sim err:", e);
+    check("indicateurs raisonnement/outil", false, true);
   }
 
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");

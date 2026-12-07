@@ -443,14 +443,16 @@ class OpenCodeServer:
                 return "", ""
             return mime, raw.decode("utf-8", errors="replace")
 
-        def text_part(filename: str, content: str, directory: bool = False) -> dict:
+        def text_part(filename: str, content: str, directory: bool = False,
+                      line_range: str = "") -> dict:
             contenu = content
             note = ""
             if len(contenu) > MAX_TEXT:
                 note = f"\n\n[... tronqué : {len(contenu) - MAX_TEXT} caractères omis ...]"
                 contenu = contenu[:MAX_TEXT]
             etiquette = ("Répertoire" if directory else "Fichier joint")
-            entete = f"{etiquette} : {filename}\n\n" if filename else ""
+            suffixe = f" ({line_range})" if line_range else ""
+            entete = f"{etiquette} : {filename}{suffixe}\n\n" if filename else ""
             return {"type": "text", "text": entete + contenu + note}
 
         if attachments:
@@ -511,7 +513,23 @@ class OpenCodeServer:
                         is_dir = False
                 except OSError:
                     continue
-                parts.append(text_part(full.name or raw_path, content, directory=is_dir))
+                # Plage de lignes d'une mention `@fichier#N[-M]` : même
+                # sémantique qu'OpenCode (1-based, fin incluse, `#N` = une
+                # ligne, `#N-` = jusqu'à la fin, plage inversée = jusqu'à la fin).
+                plage = ""
+                if not is_dir:
+                    start = att.get("startLine")
+                    end = att.get("endLine")
+                    if isinstance(start, int) or isinstance(end, int):
+                        lignes = content.splitlines()
+                        debut = max(int(start) if isinstance(start, int) else 1, 1)
+                        fin = (int(end) if isinstance(end, int) and int(end) >= debut
+                               else len(lignes))
+                        fin = min(fin, len(lignes))
+                        content = "\n".join(lignes[debut - 1:fin])
+                        plage = f"lignes {debut}-{fin}"
+                parts.append(text_part(full.name or raw_path, content,
+                                       directory=is_dir, line_range=plage))
                 continue
 
         payload = {"parts": parts}
@@ -1932,6 +1950,7 @@ def _translate_opencode_event(event, session_id):
             "kind": "text_delta",
             "messageID": str(props.get("messageID") or ""),
             "partID": str(props.get("partID") or ""),
+            "field": field,
             "delta": delta,
         }
     if event_type == "message.part.updated":

@@ -4,6 +4,9 @@
 - Chat : bouton d'expand/collapse des outils restauré ; bandeaux d'erreur upstream avec délai `retrying in` formaté et bouton stop actif pendant retry/erreur ; après une erreur définitive, le bouton Envoyer est rétabli immédiatement (comme la TUI), le stop ne restant actif que pendant un retry.
 - Modèle de discussion : la GUI suit la session OpenCode comme la TUI (la modification la plus récente gagne entre fiche et discussion) ; le box est mémorisé par discussion et un changement est enregistré dans la session via `POST /api/session/{id}/model` ; le serveur ne réécrit plus le modèle des sessions au démarrage.
 - `~/.opencode/agent` reflète les fiches par défaut du noyau ; au démarrage, une fiche citant un modèle inconnu du catalogue OpenCode est signalée.
+- Chat : les mots-clés colorés (VALIDÉ, EN ATTENTE, OK...) ne sont plus injectés dans les segments de code (inline ou bloc), où le HTML était échappé et affiché en clair (`<span class="kw-valide">...`).
+- Chat : le raisonnement de l'agent est replié par défaut (texte interne, souvent en anglais), y compris pendant le streaming où ses deltas ne s'affichent plus comme du texte, avec un indicateur d'activité (spinner pendant, coche une fois terminé) ; il reste dépliable comme avant ; les outils en cours d'exécution affichent aussi un spinner dans leur en-tête.
+- Mentions `@fichier#N`, `#N-M` et `#N-` : la plage de lignes est transmise à l'agent (1-based, fin incluse, `#N` = une ligne, `#N-` = jusqu'à la fin), comme dans la TUI ; le serveur n'envoie que les lignes demandées.
 - Démarrage : durée écoulée affichée sur les lignes `OpenCode Server` et `Sayrhazi serveur` (`850 ms`, `12 s`, `1 min 05 s`).
 - Template `AGENTS.md` : encodage UTF-8 propre, règles de versionnement déplacées vers le noyau, section Git (interdiction de commit/push sans autorisation).
 

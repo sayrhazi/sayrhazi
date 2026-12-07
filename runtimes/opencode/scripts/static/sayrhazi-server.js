@@ -884,8 +884,24 @@ function trackCompactionMessage(id) {
 // autocomplétion avec /api/chat/find-file, mentions envoyées comme pièces
 // jointes natives OpenCode (parts `file`).
 // ---------------------------------------------------------------------------
-const MENTION_RE = /@([A-Za-z0-9_.\/-]+)(?:#[0-9]+(?:-[0-9]+)?)?/g;
+const MENTION_RE = /@([A-Za-z0-9_.\/-]+)(?:#(\d+)(?:-(\d*))?)?/g;
 const ACTIVE_MENTION_RE = /@([A-Za-z0-9_.\/-]*)$/;
+
+// Même règle que la TUI OpenCode (`parseFileLineRange`) :
+//   #7    -> une seule ligne (7-7)
+//   #7-10 -> plage 7 à 10
+//   #7-   -> de la ligne 7 à la fin
+//   #10-7 -> plage inversée : de 10 à la fin
+function parseMentionLineRange(text) {
+  var hash = text.lastIndexOf("#");
+  if (hash <= 0) return { base: text };
+  var m = text.slice(hash + 1).match(/^(\d+)(?:-(\d*))?$/);
+  if (!m) return { base: text };
+  var start = Number(m[1]);
+  var end = m[2] === undefined ? start
+    : (Number(m[2]) >= start ? Number(m[2]) : undefined);
+  return { base: text.slice(0, hash), startLine: start, endLine: end };
+}
 
 function renderMentionHighlight() {
   var input = document.getElementById("chat-message-input");
@@ -1113,20 +1129,15 @@ function buildMentionAttachments(text) {
   var match;
   MENTION_RE.lastIndex = 0;
   while ((match = MENTION_RE.exec(text)) !== null) {
-    var path = match[1];
+    var parsed = parseMentionLineRange(match[0].slice(1));
+    var path = parsed.base;
     if (!path) continue;
-    var lineEnd = -1;
-    var rangePart = match[0].slice(path.length + 1);
-    if (rangePart && rangePart.charAt(0) === "#") {
-      var nums = rangePart.slice(1).split("-");
-      if (nums.length === 1) {
-        lineEnd = parseInt(nums[0], 10);
-      } else if (nums.length === 2) {
-        lineEnd = parseInt(nums[1], 10);
-      }
+    var att = { path: path };
+    if (parsed.startLine !== undefined) {
+      att.startLine = parsed.startLine;
+      att.endLine = parsed.endLine;
     }
-    var fullPath = path;
-    attachments.push({ path: fullPath, startLine: 1, endLine: lineEnd > 0 ? lineEnd : undefined });
+    attachments.push(att);
   }
   return attachments;
 }
@@ -1350,7 +1361,10 @@ function handleSessionStreamEvent(ev) {
       if (items[i] && items[i].part_id === ev.partID) { item = items[i]; break; }
     }
     if (!item) {
-      item = { kind: "text", text: "", part_id: ev.partID };
+      // Un delta de raisonnement doit rester un raisonnement (replié), pas
+      // un texte visible : le serveur transmet le champ d'origine.
+      item = { kind: ev.field === "reasoning" ? "reasoning" : "text",
+               text: "", part_id: ev.partID };
       items.push(item);
     }
     item.text = (item.text || "") + String(ev.delta || "");
@@ -3407,12 +3421,13 @@ function renderDetectedTools(tools, rawText) {
   return html;
 }
 
-function renderToolSimple(tool, file, toolContent, todos, params) {
+function renderToolSimple(tool, file, toolContent, todos, params, running) {
   file = toRelativePath(file || "");
   var color = getToolColor(tool);
   var fileHtml = file ? '<span class="tool-file" style="color:' + color + ';">' + esc(file) + '</span>' : '';
   // Parametres d'appel (read [offset=30, limit=40], grep [pattern=...])
   var paramsHtml = params ? '<span class="tool-params">[' + esc(params) + ']</span>' : '';
+  var runningHtml = running ? '<span class="chat-spinner tool-spinner" aria-hidden="true"></span>' : '';
 
   // Badge lisible pour les outils composes (Playwright_browser_navigate, ...)
   var badgeLabel = tool;
@@ -3426,6 +3441,7 @@ function renderToolSimple(tool, file, toolContent, todos, params) {
   // Liste de todos : rendu dedie (marqueurs colores)
   if (todos && todos.length) {
     return '<div class="tool-simple tool-simple-stacked">' +
+      runningHtml +
       '<span class="tool-badge" style="background:' + color + ';">Todo</span>' +
       '<div class="tool-content-wrap todo-list">' + renderTodoList(todos) + '</div>' +
       '</div>';
@@ -3439,6 +3455,7 @@ function renderToolSimple(tool, file, toolContent, todos, params) {
     : '';
   var wrapClass = toolContent ? "tool-simple tool-simple-stacked" : "tool-simple";
   return '<div class="' + wrapClass + '">' +
+    runningHtml +
     '<span class="tool-badge" style="background:' + color + ';">' + esc(badgeLabel) + '</span>' +
     subHtml +
     fileHtml +
@@ -3588,9 +3605,10 @@ function buildAlignedRows(rows) {
   return out;
 }
 
-function renderToolDiff(tool, file, text, rawText) {
+function renderToolDiff(tool, file, text, rawText, running) {
   file = toRelativePath(file || "");
   var color = getToolColor(tool, rawText || text);
+  var runningHtml = running ? '<span class="chat-spinner tool-spinner" aria-hidden="true"></span>' : '';
   var isNewFile = (tool === "Write" || tool === "Wrote");
   var isMdFile = isNewFile && /\.(md|markdown)$/i.test(file || "");
   var diffLang = detectLang(file);
@@ -3621,6 +3639,7 @@ function renderToolDiff(tool, file, text, rawText) {
     }
     return '<div class="tool-diff-panel">' +
       '<div class="tool-header">' +
+      runningHtml +
       '<span class="tool-badge" style="background:' + color + ';">' + esc(tool) + '</span>' +
       '<span class="tool-file" style="color:' + color + ';">' + esc(file) + '</span>' +
       '</div>' +
@@ -3699,6 +3718,7 @@ function renderToolDiff(tool, file, text, rawText) {
   }
   return '<div class="tool-diff-panel">' +
     '<div class="tool-header">' +
+    runningHtml +
     '<span class="tool-badge" style="background:' + color + ';">' + esc(tool) + '</span>' +
     '<span class="tool-file" style="color:' + color + ';">' + esc(file) + '</span>' +
     '</div>' +
@@ -3981,6 +4001,8 @@ function renderToolBlock(t) {
   var diffContent = t.diff_content || "";
   var toolContent = t.tool_content || "";
   var errorMsg = t.error || "";
+  // Outil encore en cours : petit indicateur d'activité dans l'en-tête.
+  var running = ["pending", "running"].indexOf(String(t.state || "").toLowerCase()) >= 0;
 
   // Outil en erreur : badge rouge + message déroulable
   if (errorMsg) {
@@ -3999,20 +4021,20 @@ function renderToolBlock(t) {
     // Write : rendu ligne par ligne (colonne unique), markdown colorise en inline si .md
     if (toolName === "Write") {
       if (newContent) {
-        return renderToolDiff(toolName, file, newContent);
+        return renderToolDiff(toolName, file, newContent, "", running);
       }
       if (diffContent) {
-        return renderToolDiff(toolName, file, diffContent);
+        return renderToolDiff(toolName, file, diffContent, "", running);
       }
-      return renderToolDiff(toolName, file, "");
+      return renderToolDiff(toolName, file, "", "", running);
     }
     // Edit / Patch : diff 2 colonnes Ancien | Nouveau
     if (newContent || oldContent || diffContent) {
       return renderSplitDiff(toolName, file, oldContent, newContent, diffContent, "");
     }
-    return renderToolDiff(toolName, file, "");
+    return renderToolDiff(toolName, file, "", "", running);
   }
-  return renderToolSimple(toolName, file, toolContent, t.todos || null, t.params || "");
+  return renderToolSimple(toolName, file, toolContent, t.todos || null, t.params || "", running);
 }
 
 // Seuil au-delà duquel un raisonnement devient repliable (comme le + Thought de la TUI).
@@ -4080,18 +4102,28 @@ function renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider
 function renderAgentItemHtml(item, role) {
   var partId = item.part_id ? ' data-part-id="' + esc(item.part_id) + '"' : '';
   if (item.kind === "reasoning") {
+    // Le raisonnement reste replié par défaut (souvent en anglais) : un
+    // indicateur d'activité s'affiche, et le texte reste consultable en
+    // dépliant l'en-tête comme avant.
     var agentName = (selectedChatAgent ? getAgentDisplayName(selectedChatAgent) : "Agent");
-    var foldable = item.native !== false
-      && String(item.text || "").length >= REASONING_FOLD_MIN_CHARS;
+    var enCours = !item.duration;
+    var hasText = String(item.text || "").length > 0;
     return '<div class="agent-item agent-item--reasoning"' + partId + '>' +
-      '<div class="reasoning-header ' + (foldable ? 'reasoning-foldable' : 'reasoning-static') + '"' +
-        (foldable ? ' style="cursor:pointer;"' : '') + '>' +
-        (foldable ? '<span class="reasoning-toggle">\u25BC</span>' : '') +
-        '<span class="reasoning-label" style="font-style:italic;">' + esc(agentName) + ' refl\u00e9chi' + (item.duration ? ' \u00b7 ' + item.duration : '') + '</span>' +
+      '<div class="reasoning-header ' + (hasText ? 'reasoning-foldable' : 'reasoning-indicator') + '"' +
+        (hasText ? ' style="cursor:pointer;"' : '') + '>' +
+        (enCours
+          ? '<span class="chat-spinner" aria-hidden="true"></span>'
+          : '<span class="reasoning-done-mark" aria-hidden="true">\u2713</span>') +
+        '<span class="reasoning-label">' + esc(agentName) +
+          (enCours ? ' réfléchit…' : ' a réfléchi') +
+          (item.duration ? ' · ' + item.duration : '') + '</span>' +
+        (hasText ? '<span class="reasoning-toggle">\u25BC</span>' : '') +
       '</div>' +
-      '<div class="reasoning-content"' + (foldable ? ' style="display:none;"' : '') + '>' +
-        '<div class="reasoning-body">' + renderChatMarkdown(item.text, role) + '</div>' +
-      '</div>' +
+      (hasText
+        ? '<div class="reasoning-content" style="display:none;">' +
+          '<div class="reasoning-body">' + renderChatMarkdown(item.text, role) + '</div>' +
+          '</div>'
+        : '') +
     '</div>';
   }
   if (item.kind === "tool") {
@@ -5603,11 +5635,18 @@ function colorizeKeywords(text) {
     [/\b(OK)\b/gi, "kw-ok"],
     [/\b(TODO|FIXME)\b/gi, "kw-todo"],
   ];
-  let result = text;
-  for (const [pattern, className] of rules) {
-    result = result.replace(pattern, `<span class="${className}">$1</span>`);
+  // Ne jamais injecter de balises dans un segment de code (inline ou bloc) :
+  // le parseur Markdown les échapperait et afficherait le HTML en clair.
+  const segments = String(text || "").split(/(```[\s\S]*?```|`[^`\n]*`)/g);
+  for (let i = 0; i < segments.length; i++) {
+    if (i % 2 === 1) continue; // segment de code : laissé intact
+    let result = segments[i];
+    for (const [pattern, className] of rules) {
+      result = result.replace(pattern, `<span class="${className}">$1</span>`);
+    }
+    segments[i] = result;
   }
-  return result;
+  return segments.join("");
 }
 
 // Colore les éléments markdown inline tout en gardant le texte brut ligne par ligne (pas de preview HTML).
