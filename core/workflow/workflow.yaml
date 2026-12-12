@@ -13,14 +13,14 @@ workflow:
   max_parallel_agents: 3
 
 stages:
-  - id: buildback
+  - id: build-back
     agent: build-back
     trigger:
       report: plan.txt
       status: VALIDÉ
     auto: false
 
-  - id: buildfront
+  - id: build-front
     agent: build-front
     condition: design_required
     trigger:
@@ -63,4 +63,12 @@ stages:
     trigger:
       report: qa.txt
       status: À COMPLÉTER
+    auto: true
+
+  # Défaut d'interface relevé par la QA : retour à Ali, propriétaire du frontend.
+  - id: rework_front
+    agent: build-front
+    trigger:
+      report: qa.txt
+      status: CORRECTIONS NÉCESSAIRES
     auto: true

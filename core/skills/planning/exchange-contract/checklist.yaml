@@ -1,0 +1,17 @@
+items:
+  - id: routes-completes
+    label: Toutes les routes du perimetre decrites (methode, acces, requete, reponse).
+    verifier: [architect, reviewer]
+    required: true
+  - id: types-coherents
+    label: Noms et types coherents entre frontend et backend.
+    verifier: [architect, reviewer]
+    required: true
+  - id: erreurs-stables
+    label: Statuts et format d'erreur uniques, sans detail interne.
+    verifier: [architect, security]
+    required: true
+  - id: autorite-cote-serveur
+    label: Aucun champ d'autorite (role, proprietaire) accepte depuis le client.
+    verifier: [architect, security]
+    required: true

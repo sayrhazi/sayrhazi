@@ -1,0 +1,7 @@
+id: plan-contract
+name: Contrat de plan
+domain: planning
+description: Cadre le besoin, classe le scope, declare agents, controles et contrat d'echange avant d'ecrire plan.txt.
+agents: [architect]
+activation: explicite
+budget_lines: 110

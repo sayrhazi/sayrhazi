@@ -1,0 +1,7 @@
+id: security-review
+name: Audit de sécurité
+domain: security
+description: Audite une modification par surface d'attaque - auth, autorisation, injections, secrets, fichiers, dependances - avec preuves et verdict.
+agents: [security]
+activation: explicite
+budget_lines: 130

@@ -65,13 +65,13 @@ Au redémarrage (ou à tout moment), réconcilier avant de reprendre :
 python engine/state.py --reconcile --project .
 ```
 
-La réconciliation lit l'état, relit `workflow.yaml`, vérifie les rapports du `task_id` actif, ne retient que les étapes éligibles, ne relance jamais une étape terminée (sauf retour `CORRECTIONS NÉCESSAIRES` ou `qa.txt À COMPLÉTER` vers l'implémentation) et signale toute incohérence au lieu de la deviner. `tunda sayrhazi` contrôle la présence et la validité de l'état sans bloquer. Le watcher lit la config et met à jour l'état minimal + le journal (la réconciliation complète reste `engine/state.py --reconcile`).
+La réconciliation lit l'état, relit `workflow.yaml`, vérifie les rapports du `task_id` actif, ne retient que les étapes éligibles, ne relance jamais une étape terminée (sauf retour `CORRECTIONS NÉCESSAIRES` ou `qa.txt À COMPLÉTER` vers l'implémentation, ou corrections d'interface de la QA vers la conception) et signale toute incohérence au lieu de la deviner. `tunda sayrhazi` contrôle la présence et la validité de l'état sans bloquer. Le watcher lit la config et met à jour l'état minimal + le journal (la réconciliation complète reste `engine/state.py --reconcile`).
 
 ## Moteur (`runtimes/opencode/scripts/watch-work.py`, dans le noyau installé ; piloté par le dashboard)
 
 Le watcher est devenu un moteur piloté par `.opencode/workflow.yaml` : pour chaque étape `auto: true`, il vérifie rapport stable, `task_id` + statut autorisés, condition satisfaite et sortie non existante, puis appelle l'agent du rôle (prompt, minuteur, durée, vérification du rapport produit). Verrou d'instance unique, anti-double en mémoire + sortie existante (point 7), journal `history/workflow-log.md`, mise à jour minimale de `state/workflow-state.yaml`. Sans `workflow.yaml` valide, repli sur la transition historique `backend.txt TERMINÉ → Hadji`, sans jamais planter.
 
-Les conditions se résolvent depuis `sayrhazi.yaml` (`visual_qa_required` → Zawadi, `security_audit_required_by_default` → Hifadhui ; `design_required` sans indicateur : Ali reste manuel). Sont automatiques : `review` (toujours), `security` et `visual_qa` (si requis), `rework` (retour vers Bamse sur `CORRECTIONS NÉCESSAIRES`, sauf `backend.txt` plus récent), `rework_qa` (retour vers Bamse sur `qa.txt À COMPLÉTER` : Zawadi attend une action - purge cache, relance frontal, fix env - puis recontrôle). Pour les tâches `fullstack`, l'étape `backend` est verrouillée tant que la section `frontend` de `fullstack.txt` n'est pas `TERMINÉ` : Bamse ne démarre pas avant qu'Ali n'ait terminé sa partie. Étapes inconnues ou cassées : signalées et ignorées, jamais devinées. `tunda sayrhazi` affiche les agents requis, manuels et inactifs de la configuration.
+Les conditions se résolvent depuis `sayrhazi.yaml` (`visual_qa_required` → Zawadi, `security_audit_required_by_default` → Hifadhui ; `design_required` sans indicateur : Ali reste manuel). Sont automatiques : `review` (toujours), `security` et `visual_qa` (si requis), `rework` (retour vers Bamse sur `CORRECTIONS NÉCESSAIRES`, sauf `backend.txt` plus récent), `rework_qa` (retour vers Bamse sur `qa.txt À COMPLÉTER` : Zawadi attend une action - purge cache, relance frontal, fix env - puis recontrôle), `rework_front` (retour vers Ali sur `qa.txt CORRECTIONS NÉCESSAIRES` d'interface). Pour les tâches `fullstack`, l'étape `backend` est verrouillée tant que la section `frontend` de `fullstack.txt` n'est pas `TERMINÉ` : Bamse ne démarre pas avant qu'Ali n'ait terminé sa partie. En scope fullstack, quand les **deux** sections de `fullstack.txt` (Ali et Bamse) sont `stage_status: TERMINÉ`, le déclencheur `backend.txt TERMINÉ` est considéré satisfait : `review`, sécurité et QA s'enchaînent comme après un backend simple, et `fullstack.txt` figure dans la surveillance. Étapes inconnues ou cassées : signalées et ignorées, jamais devinées. `tunda sayrhazi` affiche les agents requis, manuels et inactifs de la configuration.
 
 Les étapes éligibles ensemble partent en parallèle (threads stdlib), bornées par `workflow.max_parallel_agents` (défaut 3, garde-fou machine). La convergence est journalisée (`Convergence : review OK, security OK (2/2)`) : un échec (timeout, erreur) n'empêche jamais les autres branches, qui écrivent chacune leur rapport ; la branche échouée sera réévaluée au prochain changement. `running_agents` reflète l'ensemble en cours. Séquentiel si une seule étape éligible, repli historique sinon.
 
@@ -92,6 +92,8 @@ dans `sayrhazi-modules.py`) : `input + output + reasoning + cache.read +
 cache.write`, divisé par la fenêtre de contexte du modèle déclarée dans
 `models.yaml`. Sayrhazi ne recalcule rien, ne déduit aucune limite et ne
 prend jamais de décision sur une valeur estimée.
+
+La durée maximale d'un appel est `session.call_timeout` (défaut 7200 s, minimum 60 s). Au-delà, tout l'arbre de processus de l'agent est arrêté (`taskkill /T` sous Windows, groupe de processus sous POSIX), puis un rapport déjà produit est vérifié avant de conclure au timeout.
 
 Chaque appel titre sa session de façon déterministe et unique :
 
@@ -188,28 +190,40 @@ Les agents produisent des rapports ; les serveurs (`yarn dev` × 2) sont des pro
 
 Modes utiles : `--check` (valide la config sans surveiller), `--once` (une seule vérification, exit `0` si déclenché), `--timeout SEC`.
 
-## Rework ciblé et invalidation des verdicts
+## Rework ciblé, routage par propriétaire et garde de boucle
 
-Dès qu'un fichier examiné par un contrôle est modifié, le verdict associé
-devient périmé (`En attente`) jusqu'à sa nouvelle exécution. Les contrôles
-non affectés conservent leur état.
+Le rework est routé par propriétaire, jamais aveuglément vers Bamse :
 
-Le rework est routé vers l'agent responsable du périmètre :
-- contrôle `review` (qualité globale) -> Lawibrahim (architect)
-- contrôle `security` (sécurité backend) -> Bamse (build-back)
-- contrôle `visual_qa` (rendu frontend) -> Ali (build-front)
-- contrôle `integrated` (parcours complet) -> Lawibrahim (architect)
+- `review.txt CORRECTIONS NÉCESSAIRES` : `next_agents` déclaré prime
+  (`build-front`, `build-back` ou `architect`) ; à défaut, `build-back` ;
+- `qa.txt CORRECTIONS NÉCESSAIRES` : `next_agents` déclaré prime ; à défaut,
+  `build-front` (défaut d'interface) ;
+- `qa.txt À COMPLÉTER` : `next_agents` déclaré prime ; à défaut, `build-back`.
 
-Outil : `engine/rework.py` (`invalidate_controls`, `rework_role`, `controls_to_replay`, `is_rework_needed`).
-Les périmètres de fichiers par contrôle sont definis dans `CONTROL_SCOPES` et surchargeables par projet.
+Hadji et Zawadi déclarent toujours `next_agents` quand ils demandent des
+corrections. `workflow.yaml` donne l'agent par défaut de l'étape, la
+déclaration du rapport prime et le watcher lance l'agent désigné.
+
+Garde de boucle : au plus 3 vacations par étape et tâche sans changement de
+sources (`frontend/`, `backend/`, hors outillage et artefacts). Les compteurs
+et empreintes de sources vivent dans `.opencode/state/rework-counters.json`
+et survivent à un redémarrage du watcher. Après 3 vacations stériles, le
+watcher escalade une fois (`État : ... escalade humaine, pas de relance auto`)
+et s'arrête pour cette étape/tâche ; un changement de source réinitialise le
+compteur. Une vacation qui ne modifie rien ne réarme donc plus la boucle.
+
+Le routage de référence `engine/rework.py` (`rework_role`) sert à l'invalidation
+de verdicts (`invalidate_controls`) ; le routage effectif des reworks est
+celui décrit ci-dessus (`eligible_transitions` + `next_agents` + gardes).
+Les périmètres de fichiers par contrôle restent définis dans `CONTROL_SCOPES`.
 
 ## Instructions des agents et scopes
 
 Les fiches agents (`core/agents/*/instructions.md`, régénérées dans `runtimes/opencode/agents/*.md` par `engine/renderer.py`) ont été adaptées aux trois scopes :
 
 * **Lawibrahim (architect)** : déclare `scope` (`frontend`/`backend`/`fullstack`), `agents_required` cohérent, `controls_required` et `controls` (états `OK`/`KO`/`Non requis`/`En attente`) dans `plan.txt`.
-* **Ali (build-front)** : scope `frontend` → écrit `frontend.txt` ; scope `fullstack` → met à jour uniquement la section frontend de `fullstack.txt`, jamais celle de Bamse. Rapport `agent: frontend` (identité OpenCode `agent: build-front`, alias `designer` pour retrocompatibilite des rapports ; nom d'affichage lu dans `agents.builder-front`).
-* **Bamse (build-back)** : scope `backend` → écrit `backend.txt` ; scope `fullstack` → démarre uniquement si la section frontend d'Ali est `TERMINÉ`, met à jour uniquement sa section backend. Rapport `agent: backend` (identité OpenCode `agent: build-back`, alias `builder` pour retrocompatibilite des rapports ; nom d'affichage lu dans `agents.builder-back`).
+* **Ali (build-front)** : scope `frontend` → écrit `frontend.txt` ; scope `fullstack` → met à jour uniquement la section frontend de `fullstack.txt`, jamais celle de Bamse. Rapport `agent: build-front` (identité canonique ; alias de lecture `frontend`/`designer` pour les anciens rapports ; nom d'affichage lu dans `agents.builder-front`). Statut d'avancement `EN COURS`/`TERMINÉ`/`BLOQUÉ` + auto-évaluation `verdict: PROPOSÉ`/`CONFORME` ; le verdict QA reste à Zawadi.
+* **Bamse (build-back)** : scope `backend` → écrit `backend.txt` ; scope `fullstack` → démarre uniquement si la section frontend d'Ali est `TERMINÉ`, met à jour uniquement sa section backend. Rapport `agent: build-back` (identité canonique ; alias de lecture `backend`/`builder` pour les anciens rapports ; nom d'affichage lu dans `agents.builder-back`).
 * **Hadji (reviewer)** : rend le verdict qualité final (`VALIDÉ` / `VALIDÉ AVEC RÉSERVES` / `CORRECTIONS NÉCESSAIRES`). En `fullstack`, examine `fullstack.txt` après que les deux sections sont `TERMINÉ`.
 * **Hifadhui (security)** : audite le backend si requis ; son verdict KO bloque la clôture et l'archivage.
 * **Zawadi (qa)** : teste après Ali (frontal testable) et/ou après Bamse (parcours intégré) selon le plan ; verdict `À COMPLÉTER` si le rendu n'est pas observable.

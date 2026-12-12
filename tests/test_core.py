@@ -43,6 +43,40 @@ class TestVersionConsistency(unittest.TestCase):
         package = (ROOT / "package.json").read_text(encoding="utf-8")
         self.assertIn(f'"version": "{version}"', package)
 
+    def test_npm_argv_windows_cmd(self):
+        import shutil
+        from unittest.mock import patch
+        import version_check
+        with patch.object(version_check.shutil, "which", return_value=r"C:\nodejs\npm.cmd"):
+            argv = version_check._npm_argv("--version")
+        if os.name == "nt":
+            self.assertEqual(argv[:2], ["cmd", "/c"])
+            self.assertTrue(argv[2].lower().endswith("npm.cmd"), argv)
+        self.assertEqual(argv[-1], "--version")
+        with patch.object(version_check.shutil, "which", return_value=None):
+            with self.assertRaises(FileNotFoundError):
+                version_check._npm_argv("--version")
+        self.assertTrue(version_check.is_up_to_date("0.17.5", "0.17.5"))
+        self.assertTrue(version_check.is_up_to_date("0.18.0", "0.17.5"))
+        self.assertFalse(version_check.is_up_to_date("0.17.3", "0.17.5"))
+
+    def test_upgrade_version_installee_npm(self):
+        from unittest.mock import patch
+        import upgrade as upgrade_cli
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "node_modules"
+            (root / "sayrhazi").mkdir(parents=True)
+            (root / "sayrhazi" / "VERSION").write_text("0.17.5\n", encoding="utf-8")
+            done = subprocess.CompletedProcess([], 0, stdout=str(root), stderr="")
+            with patch.object(upgrade_cli, "_npm_argv", return_value=["npm", "root", "-g"]), \
+                    patch.object(upgrade_cli.subprocess, "run", return_value=done):
+                self.assertEqual(upgrade_cli._installed_npm_version("0.18.0"), "0.17.5")
+            failed = subprocess.CompletedProcess([], 1, stdout="", stderr="")
+            with patch.object(upgrade_cli, "_npm_argv", return_value=["npm", "root", "-g"]), \
+                    patch.object(upgrade_cli.subprocess, "run", return_value=failed):
+                self.assertEqual(upgrade_cli._installed_npm_version("0.18.0"), "0.18.0")
+
 
 class TestParser(unittest.TestCase):
     def test_template_se_parse(self):
@@ -217,6 +251,32 @@ class TestReport(unittest.TestCase):
         self.assertTrue(check_transition(rep, expected_agent="build-back", expected_task_id="FEATURE-001",
                                          output_text="review sans identifiant"))
 
+    def test_identite_canonique_et_alias(self):
+        from report import normalize_role, parse_report, validate_report
+        self.assertEqual(normalize_role("frontend"), "build-front")
+        self.assertEqual(normalize_role("backend"), "build-back")
+        self.assertEqual(normalize_role("designer"), "build-front")
+        for body in (
+            "agent: build-front\nstatus: TERMINÉ\nverdict: CONFORME\n",
+            "agent: frontend\nstatus: TERMINÉ\n",
+            "agent: backend\nstatus: TERMINÉ\n",
+            "agent: build-front\nstatus: VALIDÉ\n",
+        ):
+            rep = parse_report("task_id: FEATURE-001\n" + body +
+                               "completed_at: \"2026-09-26T10:00:00+04:00\"\nsummary: Fait.\n")
+            self.assertEqual(validate_report(rep), [], body)
+
+    def test_verdict_ali_borne(self):
+        from report import parse_report, validate_report
+        base = ("task_id: FEATURE-001\nagent: build-front\nstatus: TERMINÉ\n"
+                "completed_at: \"2026-09-26T10:00:00+04:00\"\nsummary: Fait.\n")
+        ok = parse_report(base + "verdict: PROPOSÉ\n")
+        self.assertEqual(validate_report(ok), [], validate_report(ok))
+        bad = parse_report(base + "verdict: VALIDÉ\n")
+        self.assertTrue(any("verdict" in v for v in validate_report(bad)), validate_report(bad))
+        not_ali = parse_report(base.replace("build-front", "build-back") + "verdict: CONFORME\n")
+        self.assertTrue(any("verdict" in v for v in validate_report(not_ali)), validate_report(not_ali))
+
 
 class TestScope(unittest.TestCase):
     def _task(self, **fields):
@@ -381,6 +441,44 @@ class TestFullstackWatcher(unittest.TestCase):
         fs = {"frontend": "EN COURS"}
         self.assertEqual(w.eligible_transitions(cfg, triggers, {}, outputs, fs), [])
 
+    def test_fullstack_complet_equivaut_backend_termine(self):
+        w = self._watcher()
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as tmp:
+            p = _P(tmp) / "fullstack.txt"
+            p.write_text(
+                "task_id: F-1\nscope: fullstack\nstatus: EN COURS\n\n"
+                "## Étape frontend - Ali\nagent: build-front\nstage_status: TERMINÉ\n\n"
+                "## Étape backend - Bamse\nagent: build-back\nstage_status: TERMINÉ\n",
+                encoding="utf-8")
+            complete = w.fullstack_complete(p)
+            self.assertEqual(complete["task_id"], "F-1")
+            self.assertEqual(complete["status"], "TERMINÉ")
+            cfg = {"stages": [
+                {"id": "review", "agent": "reviewer", "auto": True,
+                 "trigger": {"report": "backend.txt", "status": "TERMINÉ"}}]}
+            got = w.eligible_transitions(cfg, {"backend.txt": complete}, {}, {})
+            self.assertEqual([s["id"] for s, _, _ in got], ["review"])
+            p.write_text(p.read_text(encoding="utf-8").replace(
+                "## Étape backend - Bamse\nagent: build-back\nstage_status: TERMINÉ",
+                "## Étape backend - Bamse\nagent: build-back\nstage_status: EN COURS"),
+                encoding="utf-8")
+            self.assertIsNone(w.fullstack_complete(p))
+            # Ancienne forme : bloc machine Ali avant l'en-tete de section.
+            p.write_text(
+                "task_id: F-1\nagent: build-front\nstatus: TERMINÉ\nstage_status: TERMINÉ\n\n"
+                "## Étape frontend - Ali\nProjet : X\n\n"
+                "## Étape backend - Bamse\nagent: build-back\nstage_status: TERMINÉ\n",
+                encoding="utf-8")
+            self.assertIsNotNone(w.fullstack_complete(p))
+
+    def test_fullstack_surveille_avec_backend(self):
+        w = self._watcher()
+        names = w.watched_reports([{"trigger": {"report": "backend.txt"}},
+                                   {"trigger": {"report": "review.txt"}}])
+        self.assertEqual(names, ["backend.txt", "fullstack.txt", "review.txt"])
+
 
 class TestArchive(unittest.TestCase):
     def _project(self, fullstack_content=None):
@@ -465,7 +563,7 @@ class TestArchive(unittest.TestCase):
 
     def test_rapport_frontend_statut_invalide(self):
         from report import parse_report, validate_report
-        rep = parse_report("task_id: FEATURE-001\nagent: frontend\nstatus: PROPOSÉ\ncompleted_at: \"2026-09-26T10:00:00+04:00\"\nsummary: Fait.\n")
+        rep = parse_report("task_id: FEATURE-001\nagent: frontend\nstatus: À COMPLÉTER\ncompleted_at: \"2026-09-26T10:00:00+04:00\"\nsummary: Fait.\n")
         self.assertTrue(any("status" in v for v in validate_report(rep)), validate_report(rep))
 
 
@@ -517,6 +615,319 @@ class TestFullstack(unittest.TestCase):
             {"frontend": ["stage_status: TERMINÉ"], "backend": ["agent: backend", "stage_status: TERMINÉ"]},
         )
         self.assertTrue(any("agent" in v and "frontend" in v for v in erreurs), erreurs)
+
+    def test_entetes_personnalises_preserves(self):
+        import tempfile
+        from fullstack import read_fullstack, update_section, validate_fullstack
+        with tempfile.TemporaryDirectory() as tmp:
+            p = self._write(tmp, "task_id: F-1\nscope: fullstack\nstatus: EN COURS\n\n"
+                                 "## Étape frontend - Aïcha\nagent: build-front\nstage_status: TERMINÉ\n\n"
+                                 "## Étape backend - Bouba\nagent: build-back\nstage_status: EN COURS\n")
+            headers, sections = read_fullstack(p)
+            self.assertEqual(validate_fullstack(headers, sections), [])
+            update_section(p, "backend", ["agent: build-back", "stage_status: TERMINÉ"])
+            text = p.read_text(encoding="utf-8")
+            self.assertIn("## Étape frontend - Aïcha", text)
+            self.assertIn("## Étape backend - Bouba", text)
+
+    def test_validate_agent_inconnu(self):
+        from fullstack import validate_fullstack
+        erreurs = validate_fullstack(
+            {"task_id": "F-1", "scope": "fullstack"},
+            {"frontend": ["agent: lawibrahim", "stage_status: TERMINÉ"],
+             "backend": ["agent: build-back", "stage_status: TERMINÉ"]},
+        )
+        self.assertTrue(any("agent" in v for v in erreurs), erreurs)
+
+
+class TestSkills(unittest.TestCase):
+    def _catalog(self):
+        import shutil
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        root = Path(tmp)
+        entries = (
+            ("design", "design-foundations", "[build-front]", 10),
+            ("design", "landing-ui", "[build-front]", 100),
+            ("backend", "backend-patterns", "[build-back]", 10),
+            ("qa", "qa-visual", "[qa]", 10),
+        )
+        for domain, sid, agents, budget in entries:
+            d = root / domain / sid
+            d.mkdir(parents=True)
+            (d / "skill.yaml").write_text(
+                f"id: {sid}\nname: {sid}\ndomain: {domain}\ndescription: Test.\n"
+                f"agents: {agents}\nactivation: explicite\nbudget_lines: {budget}\n",
+                encoding="utf-8")
+            (d / "instructions.md").write_text("ligne\n" * 10, encoding="utf-8")
+        return root
+
+    def test_validate_skill(self):
+        from skill_registry import validate_skill
+        ok = {"id": "design-foundations", "name": "N", "domain": "design",
+              "description": "D", "agents": ["build-front"], "activation": "explicite"}
+        self.assertEqual(validate_skill(ok), [])
+        for bad in (dict(ok, id="Design Foundations"),
+                    dict(ok, domain="magie"),
+                    dict(ok, agents=["inconnu"]),
+                    dict(ok, activation="auto"),
+                    dict(ok, budget_lines=0),
+                    dict(ok, permission="write")):
+            self.assertTrue(validate_skill(bad), bad)
+
+    def test_catalogue_et_ordre(self):
+        from skill_registry import load_catalog, resolve_skills
+        catalog, notes = load_catalog(self._catalog())
+        self.assertEqual(notes, [])
+        self.assertEqual(sorted(catalog),
+                         ["backend-patterns", "design-foundations", "landing-ui", "qa-visual"])
+        active, notes = resolve_skills(
+            catalog, {"mode": "manuel", "enabled": ["landing-ui", "design-foundations"]},
+            [], "build-front")
+        self.assertEqual([s["id"] for s in active], ["design-foundations", "landing-ui"])
+        self.assertEqual(notes, [])
+
+    def test_plan_et_filtrage_agent(self):
+        from skill_registry import load_catalog, plan_skills, resolve_skills
+        catalog, _ = load_catalog(self._catalog())
+        plan = ("task_id: F-1\ntitle: T\nstatus: À IMPLÉMENTER\n"
+                "skills: [backend-patterns, design-foundations]\n")
+        ids = plan_skills(plan)
+        self.assertEqual(ids, ["backend-patterns", "design-foundations"])
+        active, notes = resolve_skills(catalog, {"mode": "manuel"}, ids, "build-front")
+        self.assertEqual([s["id"] for s in active], ["design-foundations"])
+        self.assertTrue(any("non applicable" in n for n in notes), notes)
+        from skill_registry import summary_lines
+        self.assertFalse(any("non applicable" in line for line in summary_lines(catalog, {"mode": "manuel"}, ids)))
+
+    def test_disabled_absolu_et_inconnue(self):
+        from skill_registry import load_catalog, resolve_skills
+        catalog, _ = load_catalog(self._catalog())
+        cfg = {"mode": "manuel", "enabled": ["landing-ui", "inconnue"],
+               "disabled": ["landing-ui"]}
+        active, notes = resolve_skills(catalog, cfg, [], "build-front")
+        self.assertEqual(active, [])
+        self.assertTrue(any("disabled" in n for n in notes), notes)
+        self.assertTrue(any("inconnue" in n for n in notes), notes)
+
+    def test_absent_ou_off(self):
+        from skill_registry import load_catalog, resolve_skills
+        catalog, _ = load_catalog(self._catalog())
+        self.assertEqual(resolve_skills(catalog, {}, ["landing-ui"], "build-front")[0], [])
+        self.assertEqual(resolve_skills(catalog, {"mode": "off"}, ["landing-ui"], "build-front")[0], [])
+
+    def test_budget_depasse_signale(self):
+        from skill_registry import load_catalog, resolve_skills
+        root = self._catalog()
+        p = root / "design" / "landing-ui" / "skill.yaml"
+        p.write_text(p.read_text(encoding="utf-8").replace("budget_lines: 100", "budget_lines: 5"),
+                     encoding="utf-8")
+        catalog, _ = load_catalog(root)
+        active, notes = resolve_skills(catalog, {"mode": "manuel", "enabled": ["landing-ui"]},
+                                       [], "build-front")
+        self.assertEqual([s["id"] for s in active], ["landing-ui"])
+        self.assertTrue(any("budget" in n for n in notes), notes)
+
+    def test_catalogue_du_noyau(self):
+        from skill_registry import load_catalog, resolve_skills
+        catalog, notes = load_catalog(ROOT / "core" / "skills")
+        self.assertEqual(notes, [])
+        self.assertEqual(set(catalog),
+                         {"plan-contract", "intake-spec", "exchange-contract",
+                          "design-foundations", "dashboard-ui", "landing-ui",
+                          "docs-portal-ui", "playground-ui", "backend-patterns",
+                          "api-design", "data-modeling", "review-quality",
+                          "review-tests", "review-architecture", "security-review",
+                          "threat-model", "web-hardening", "qa-visual",
+                          "qa-functional", "qa-accessibility"})
+        for skill_id, skill in catalog.items():
+            self.assertLessEqual(skill["lines"], skill["budget_lines"], skill_id)
+            for dep in skill.get("requires") or []:
+                self.assertIn(dep, catalog, f"{skill_id} requiert {dep}")
+        self.assertEqual(catalog["design-foundations"]["agents"], ["build-front"])
+        for role in ("architect", "build-front", "build-back", "reviewer", "security", "qa"):
+            active, _ = resolve_skills(catalog, {"mode": "manuel"}, sorted(catalog), role)
+            self.assertTrue(active, role)
+        front, _ = resolve_skills(catalog, {"mode": "manuel"}, ["landing-ui"], "build-front")
+        self.assertEqual([s["id"] for s in front], ["design-foundations", "landing-ui"])
+
+    def test_requires_et_disabled_absolu(self):
+        from skill_registry import load_catalog, resolve_skills
+        catalog, _ = load_catalog(self._catalog())
+        catalog["landing-ui"]["requires"] = ["design-foundations"]
+        active, notes = resolve_skills(catalog, {"mode": "manuel", "enabled": ["landing-ui"]},
+                                       [], "build-front")
+        self.assertEqual([s["id"] for s in active], ["design-foundations", "landing-ui"])
+        active, notes = resolve_skills(
+            catalog, {"mode": "manuel", "enabled": ["landing-ui"],
+                      "disabled": ["design-foundations"]}, [], "build-front")
+        self.assertEqual([s["id"] for s in active], ["landing-ui"])
+        self.assertTrue(any("conflit" in n for n in notes), notes)
+
+    def test_conflicts_arbitres(self):
+        from skill_registry import load_catalog, resolve_skills
+        catalog, _ = load_catalog(self._catalog())
+        catalog["landing-ui"]["conflicts"] = ["design-foundations"]
+        active, notes = resolve_skills(
+            catalog, {"mode": "manuel", "enabled": ["design-foundations", "landing-ui"]},
+            [], "build-front")
+        self.assertEqual([s["id"] for s in active], ["design-foundations"])
+        self.assertTrue(any("conflit" in n for n in notes), notes)
+
+    def test_suggestions_par_type(self):
+        from skill_registry import load_catalog, suggested_skills
+        catalog, _ = load_catalog(self._catalog())
+        self.assertEqual(suggested_skills("website", catalog), ["design-foundations", "landing-ui"])
+        self.assertEqual(suggested_skills("application", catalog), ["design-foundations"])
+        self.assertEqual(suggested_skills("inconnu", catalog), [])
+
+    def test_edit_skill_list(self):
+        from skill_registry import edit_skill_list
+        text = "project:\n  name: P\nskills:\n  mode: manuel\n  enabled: []\n  disabled: []\n"
+        new, err = edit_skill_list(text, "enabled", "design-foundations", True)
+        self.assertIsNone(err)
+        self.assertIn("enabled: [design-foundations]", new)
+        moved, _ = edit_skill_list(new, "disabled", "design-foundations", True)
+        cleared, _ = edit_skill_list(moved, "enabled", "design-foundations", False)
+        self.assertIn("enabled: []", cleared)
+        self.assertIn("disabled: [design-foundations]", cleared)
+        created, err = edit_skill_list("project:\n  name: P\n", "enabled", "landing-ui", True)
+        self.assertIsNone(err)
+        self.assertIn("skills:", created)
+        self.assertIn("mode: manuel", created)
+        self.assertIn("enabled: [landing-ui]", created)
+        _, err = edit_skill_list(text, "enabled", "Pas Valide", True)
+        self.assertIsNotNone(err)
+        unchanged, err = edit_skill_list(text, "enabled", "landing-ui", False)
+        self.assertIsNone(err)
+        self.assertEqual(unchanged, text)
+
+    def test_set_skill_mode(self):
+        from skill_registry import set_skill_mode
+        text = "skills:\n  enabled: []\n"
+        new, err = set_skill_mode(text, "manuel")
+        self.assertIsNone(err)
+        self.assertIn("mode: manuel", new)
+        self.assertIn("enabled: []", new)
+        back, _ = set_skill_mode(new, "off")
+        self.assertIn("mode: off", back)
+        created, _ = set_skill_mode("project:\n  name: P\n", "manuel")
+        self.assertIn("skills:\n  mode: manuel", created)
+        _, err = set_skill_mode(text, "auto")
+        self.assertIsNotNone(err)
+
+    def test_checklist_chargee_et_validee(self):
+        from skill_registry import checklist_items, load_catalog, resolve_skills, validate_checklist
+        catalog, notes = load_catalog(ROOT / "core" / "skills")
+        self.assertEqual(notes, [])
+        active, _ = resolve_skills(catalog, {"mode": "manuel", "enabled": ["design-foundations"]},
+                                   [], "build-front")
+        items = checklist_items(active)
+        self.assertTrue(items)
+        self.assertIn("tokens-sources", [i["id"] for i in items])
+        ok = {i["id"]: "OK" for i in items if i["required"]}
+        self.assertEqual(validate_checklist(items, ok, "TERMINÉ"), [])
+        ko = dict(ok, **{"tokens-sources": "KO"})
+        self.assertTrue(any("KO" in e for e in validate_checklist(items, ko, "TERMINÉ")))
+        self.assertEqual(validate_checklist(items, ko, "BLOQUÉ"), [])
+        missing = {k: v for k, v in ok.items() if k != "tokens-sources"}
+        self.assertTrue(any("requis" in e for e in validate_checklist(items, missing, "TERMINÉ")))
+        self.assertTrue(any("inconnu" in e for e in validate_checklist(items, {"bidon": "OK"})))
+        self.assertTrue(any("invalide" in e for e in
+                            validate_checklist(items, {"tokens-sources": "PEUT-ETRE"})))
+
+    def test_autorite_qa_et_peremption(self):
+        import shutil
+        from skill_registry import (checklist_items, checklist_notes, load_catalog,
+                            qa_checklist, resolve_skills)
+        catalog, _ = load_catalog(ROOT / "core" / "skills")
+        active, _ = resolve_skills(catalog, {"mode": "manuel", "enabled": ["design-foundations"]},
+                                   [], "build-front")
+        items = checklist_items(active)
+        final, notes = qa_checklist(items, {"tokens-sources": "OK"}, {"tokens-sources": "KO"})
+        self.assertEqual(final["tokens-sources"], "KO")
+        self.assertTrue(any("Zawadi" in n for n in notes), notes)
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        resume = tmp / ".opencode" / "resume"
+        resume.mkdir(parents=True)
+        base = 'completed_at: "2026-09-26T10:00:00+04:00"\nsummary: Fait.\n'
+        checklist = "{tokens-sources: OK, contrastes-calcules: OK, echelles-respectees: OK, etats-interactifs: OK}"
+        (resume / "frontend.txt").write_text(
+            "task_id: F-1\nagent: build-front\nstatus: TERMINÉ\n"
+            f"checklist: {checklist}\n" + base, encoding="utf-8")
+        (resume / "qa.txt").write_text(
+            "task_id: F-2\nagent: qa\nstatus: CORRECTIONS NÉCESSAIRES\n" + base, encoding="utf-8")
+        cfg = {"mode": "manuel", "enabled": ["design-foundations"]}
+        notes = checklist_notes(tmp / ".opencode", catalog, cfg, [])
+        self.assertTrue(any("périmé" in n for n in notes), notes)
+
+        (resume / "qa.txt").write_text(
+            "task_id: F-1\nagent: qa\nstatus: CORRECTIONS NÉCESSAIRES\n"
+            "checklist: {tokens-sources: KO}\n" + base, encoding="utf-8")
+        notes = checklist_notes(tmp / ".opencode", catalog, cfg, [])
+        self.assertTrue(any("Zawadi" in n for n in notes), notes)
+        self.assertTrue(any("KO interdit" in n for n in notes), notes)
+
+    def test_checklist_lue_dans_section_fullstack(self):
+        import shutil
+        from skill_registry import checklist_notes, load_catalog
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        resume = tmp / ".opencode" / "resume"
+        resume.mkdir(parents=True)
+        base = 'completed_at: "2026-09-26T10:00:00+04:00"\nsummary: Fait.\n'
+        (resume / "plan.txt").write_text(
+            "task_id: F-1\nagent: architect\nstatus: VALIDÉ\nscope: fullstack\n" + base,
+            encoding="utf-8")
+        checklist = ("{tokens-sources: OK, contrastes-calcules: OK, echelles-respectees: OK, "
+                     "etats-interactifs: OK, hierarchie: OK, etats-donnees: OK, "
+                     "responsive-dashboard: OK, dates-format: OK}")
+        (resume / "fullstack.txt").write_text(
+            "task_id: F-1\nscope: fullstack\nstatus: EN COURS\n\n"
+            "## Étape frontend - Ali\nagent: build-front\nstage_status: TERMINÉ\n"
+            f"checklist: {checklist}\n" + base +
+            "\n## Étape backend - Bamse\nagent: build-back\nstage_status: EN COURS\n",
+            encoding="utf-8")
+        catalog, _ = load_catalog(ROOT / "core" / "skills")
+        cfg = {"mode": "manuel", "enabled": ["design-foundations", "dashboard-ui"]}
+        self.assertEqual(checklist_notes(tmp / ".opencode", catalog, cfg, []), [])
+
+    def test_manifeste_aller_retour(self):
+        import shutil
+        from skill_registry import MANIFEST_NAME, load_manifest, save_manifest
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.assertEqual(load_manifest(tmp), [])
+        save_manifest(tmp, ["design/design-foundations", "design/design-foundations"])
+        self.assertEqual(load_manifest(tmp), ["design/design-foundations"])
+        self.assertTrue((tmp / MANIFEST_NAME).is_file())
+
+    def test_profils_et_lanceurs_depot(self):
+        ps1 = (ROOT / "runtimes" / "opencode" / "scripts" / "Sayrhazi-Profile.ps1").read_text(encoding="utf-8")
+        self.assertIn("SAYRHAZI_HOME", ps1)
+        self.assertIn("cli\\main.py", ps1)
+        self.assertNotIn("sayrhazi-dev", ps1)
+        self.assertNotIn("SAYRHAZI_DEV", ps1)
+        sh = (ROOT / "runtimes" / "opencode" / "scripts" / "Sayrhazi-Profile.sh").read_text(encoding="utf-8")
+        self.assertIn("SAYRHAZI_HOME", sh)
+        self.assertIn("cli/main.py", sh)
+        cmd = (ROOT / "bin" / "sayrhazi.cmd").read_text(encoding="utf-8")
+        self.assertIn("cli\\main.py", cmd)
+        ps_shim = (ROOT / "bin" / "sayrhazi.ps1").read_text(encoding="utf-8")
+        self.assertIn("cli\\main.py", ps_shim)
+
+    def test_config_schema_skills(self):
+        schema, err = load_schema(ROOT)
+        self.assertIsNone(err, err)
+        text = (ROOT / "runtimes" / "opencode" / "templates" / "sayrhazi.yaml").read_text(encoding="utf-8")
+        base, perr = parse_simple_yaml(text.replace("A_COMPLETER", "test"))
+        self.assertIsNone(perr, perr)
+        self.assertEqual(validate_against_schema(base, schema), [])
+        bad = dict(base)
+        bad["skills"] = {"mode": "auto"}
+        self.assertTrue(any("skills" in v for v in validate_against_schema(bad, schema)))
 
 
 class TestRework(unittest.TestCase):
@@ -590,6 +1001,18 @@ class TestAgentContracts(unittest.TestCase):
             for marker in ("- task_id", "- agent", "- completed_at", "- summary"):
                 self.assertIn(marker, contract, f"{trio.name} : `{marker}` absent du contrat")
 
+    def test_bloc_machine_unique_par_rapport(self):
+        import re as _re
+        for name, role, legacy in (("ali", "build-front", "frontend"),
+                                   ("bamse", "build-back", "backend")):
+            body = (ROOT / "core" / "agents" / name / "instructions.md").read_text(encoding="utf-8")
+            # Seul le bloc machine principal (apres son titre) doit etre unique ;
+            # le squelette fullstack d'Ali est un second exemple legitime.
+            tail = body.split("Bloc contrat machine", 1)[-1]
+            machine_lines = [l for l in tail.splitlines() if l.startswith("agent:")]
+            self.assertEqual(machine_lines, [f"agent: {role}"], name)
+            self.assertIsNone(_re.search(rf"(?m)^agent: {legacy}\b", body), name)
+
 
 class TestAliDirective(unittest.TestCase):
     def test_fondations_et_references_exigees(self):
@@ -627,8 +1050,8 @@ class TestWorkflow(unittest.TestCase):
             encoding="utf-8")
         data = self._load("runtimes/opencode/templates/workflow.yaml")
         self.assertEqual([s["id"] for s in data["stages"]],
-                         ["buildback", "buildfront", "review", "security",
-                          "visual_qa", "rework", "rework_qa"])
+                         ["build-back", "build-front", "review", "security",
+                          "visual_qa", "rework", "rework_qa", "rework_front"])
         self.assertEqual(text.count("report: backend.txt"), 3)
         for obsolete in ("build.txt", "design.txt", "id: implementation", "agent: builder"):
             self.assertNotIn(obsolete, text)
@@ -719,6 +1142,16 @@ class TestStateReconcile(unittest.TestCase):
         self.assertIn("implementation", wf["pending_stages"])
         self.assertTrue(any("compléter" in n for n in notes), notes)
 
+    def test_qa_corrections_rouvrent_design(self):
+        from state import reconcile
+        tmp = self._project({"frontend.txt": self._report("FEATURE-001", "build-front", "TERMINÉ"),
+                             "qa.txt": self._report("FEATURE-001", "qa", "CORRECTIONS NÉCESSAIRES")})
+        state, notes = reconcile(tmp, "FEATURE-001")
+        wf = state["workflow"]
+        self.assertNotIn("design", wf["completed_stages"])
+        self.assertIn("design", wf["pending_stages"])
+        self.assertTrue(any("interface" in n for n in notes), notes)
+
     def test_review_sans_backend_bloquee(self):
         from state import reconcile
         tmp = self._project({"review.txt": self._report("FEATURE-001", "reviewer", "VALIDÉ")})
@@ -769,7 +1202,7 @@ class TestWatcherEngine(unittest.TestCase):
         self.assertIsNone(err, err)
         usable, notes = w.select_auto_stages(cfg)
         self.assertEqual([s["id"] for s in usable],
-                         ["review", "security", "visual_qa", "rework", "rework_qa"])
+                         ["review", "security", "visual_qa", "rework", "rework_qa", "rework_front"])
         self.assertEqual(notes, [])
 
     def test_eligibilite(self):
@@ -884,6 +1317,106 @@ class TestWatcherEngine(unittest.TestCase):
         self.assertEqual(st["workflow"]["running_agents"], [])
 
 
+    def test_rework_route_par_proprietaire(self):
+        w = self._watcher()
+        cfg = {"stages": [
+            {"id": "rework", "agent": "build-back", "auto": True,
+             "trigger": {"report": "review.txt", "status": "CORRECTIONS NÉCESSAIRES"}}]}
+        trig = {"review.txt": {"task_id": "F-1", "status": "CORRECTIONS NÉCESSAIRES",
+                               "mtime": 100.0, "next": "build-front"}}
+        got = w.eligible_transitions(cfg, trig, {}, {})
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][0]["agent"], "build-front")
+        self.assertIn("build-front", got[0][2])
+        trig_defaut = {"review.txt": {"task_id": "F-1", "status": "CORRECTIONS NÉCESSAIRES",
+                                      "mtime": 100.0}}
+        got = w.eligible_transitions(cfg, trig_defaut, {}, {})
+        self.assertEqual(got[0][0]["agent"], "build-back")
+
+    def test_next_agents_parse(self):
+        w = self._watcher()
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as tmp:
+            p = _P(tmp) / "review.txt"
+            p.write_text(
+                "task_id: F-1\nagent: reviewer\nstatus: CORRECTIONS NÉCESSAIRES\n"
+                "next_agents: [build-front]\ncompleted_at: \"2026-09-26T10:00:00+04:00\"\nsummary: X.\n",
+                encoding="utf-8")
+            parsed = w.parse_report_full(p)
+            self.assertEqual(parsed["next"], "build-front")
+            self.assertEqual(parsed["nexts"], ["build-front"])
+            p.write_text(
+                "task_id: F-1\nagent: qa\nstatus: CORRECTIONS NÉCESSAIRES\n"
+                "next_agents:\n  - build-front\ncompleted_at: \"2026-09-26T10:00:00+04:00\"\nsummary: X.\n",
+                encoding="utf-8")
+            self.assertEqual(w.parse_report_full(p)["next"], "build-front")
+
+    def test_counters_aller_retour(self):
+        w = self._watcher()
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            self.assertEqual(w.load_counters(root), {})
+            w.save_counters(root, {"rework:F-1": {"count": 2,
+                                                  "sources": {"frontend/src/x.ts": "abc"}}})
+            self.assertEqual(w.load_counters(root),
+                             {"rework:F-1": {"count": 2,
+                                             "sources": {"frontend/src/x.ts": "abc"}}})
+
+    def test_call_timeout_config(self):
+        w = self._watcher()
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            (root / ".opencode").mkdir()
+            cfg = root / ".opencode" / "sayrhazi.yaml"
+            self.assertEqual(w.call_timeout(root), 7200)
+            cfg.write_text("session:\n  max_usage: 85\n  call_timeout: 120\n", encoding="utf-8")
+            self.assertEqual(w.call_timeout(root), 120)
+            cfg.write_text("session:\n  call_timeout: 5\n", encoding="utf-8")
+            self.assertEqual(w.call_timeout(root), 60)
+
+    def test_format_duration_heures(self):
+        w = self._watcher()
+        self.assertEqual(w.format_duration(29), "29s")
+        self.assertEqual(w.format_duration(134), "2m14s")
+        self.assertEqual(w.format_duration(3722), "1h02m02s")
+
+    def test_timeout_tue_l_arbre(self):
+        import time
+        w = self._watcher()
+        code = ("import subprocess, sys, time; "
+                "subprocess.run([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "time.sleep(60)")
+        start = time.time()
+        with self.assertRaises(w.subprocess.TimeoutExpired):
+            w.run_command([sys.executable, "-c", code], ROOT, timeout=2)
+        self.assertLess(time.time() - start, 30)
+
+    def test_cancel_active_agent_calls(self):
+        import threading
+        import time
+        w = self._watcher()
+        code = ("import subprocess, sys, time; "
+                "subprocess.run([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "time.sleep(60)")
+
+        def run():
+            w.run_command([sys.executable, "-c", code], ROOT, timeout=120)
+
+        thread = threading.Thread(target=run, daemon=True)
+        start = time.time()
+        thread.start()
+        time.sleep(1.0)
+        self.assertGreaterEqual(w.cancel_active_agent_calls(), 1)
+        thread.join(timeout=15)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(time.time() - start, 30)
+
+
 class TestConditions(unittest.TestCase):
     def _cfg(self):
         from workflow import parse_workflow
@@ -904,7 +1437,7 @@ class TestConditions(unittest.TestCase):
         w = self._watcher()
         data = self._cfg()
         usable, _ = w.select_auto_stages(data)
-        self.assertEqual([s["id"] for s in usable], ["review", "security", "visual_qa", "rework", "rework_qa"])
+        self.assertEqual([s["id"] for s in usable], ["review", "security", "visual_qa", "rework", "rework_qa", "rework_front"])
         cfg = {"stages": usable}
         build = {"backend.txt": {"task_id": "F-1", "status": "TERMINÉ", "mtime": 100.0, "hash": "h"}}
         off = {"security_required": False, "visual_qa_required": False, "design_required": False}
@@ -954,6 +1487,31 @@ class TestConditions(unittest.TestCase):
         got2 = sorted(s["id"] for s, _, _ in w.eligible_transitions(cfg, trig2, off, outs_frais))
         self.assertEqual(got2, ["review"])
 
+    def test_rework_front_sur_qa_corrections(self):
+        w = self._watcher()
+        usable, _ = w.select_auto_stages(self._cfg())
+        cfg = {"stages": usable}
+        off = {"security_required": False, "visual_qa_required": False, "design_required": False}
+        trig = {"qa.txt": {"task_id": "F-1", "status": "CORRECTIONS NÉCESSAIRES",
+                           "mtime": 200.0, "hash": "h"}}
+        got = [s["id"] for s, _, _ in w.eligible_transitions(cfg, trig, off, {})]
+        self.assertEqual(got, ["rework_front"])
+
+    def test_ancien_statut_frontend_reconnu(self):
+        w = self._watcher()
+        cfg = {"stages": [{"id": "build-back", "agent": "build-back",
+                           "trigger": {"report": "frontend.txt", "status": "TERMINÉ"},
+                           "auto": True}]}
+        ancien = {"frontend.txt": {"task_id": "F-1", "status": "VALIDÉ", "mtime": 10.0}}
+        self.assertEqual([s["id"] for s, _, _ in w.eligible_transitions(cfg, ancien, {}, {})],
+                         ["build-back"])
+        nouveau = {"frontend.txt": {"task_id": "F-1", "status": "TERMINÉ", "mtime": 10.0}}
+        cfg_ancien = {"stages": [{"id": "build-back", "agent": "build-back",
+                                  "trigger": {"report": "frontend.txt", "status": "VALIDÉ"},
+                                  "auto": True}]}
+        self.assertEqual([s["id"] for s, _, _ in w.eligible_transitions(cfg_ancien, nouveau, {}, {})],
+                         ["build-back"])
+
     def test_summarize_agents(self):
         from workflow import summarize_agents
         rows = dict((sid, state) for sid, _, state in summarize_agents(
@@ -962,8 +1520,8 @@ class TestConditions(unittest.TestCase):
         self.assertEqual(rows["review"], "requis")
         self.assertEqual(rows["security"], "requis")
         self.assertTrue(rows["visual_qa"].startswith("inactif"))
-        self.assertEqual(rows["buildback"], "manuel")
-        self.assertEqual(rows["buildfront"], "manuel")
+        self.assertEqual(rows["build-back"], "manuel")
+        self.assertEqual(rows["build-front"], "manuel")
 
 
 class TestParallel(unittest.TestCase):
@@ -1254,6 +1812,21 @@ class TestSession(unittest.TestCase):
         self.assertIn("--title", cmd)
         self.assertEqual(cmd[:4], ["opencode", "run", "--agent", "hadji"])
         self.assertEqual(cmd[-1], "prompt")
+
+    def test_lock_perime_aucun_running(self):
+        m = self._modules("sayrhazi_modules_stale")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / ".opencode" / "state"
+            state_dir.mkdir(parents=True)
+            (state_dir / "watcher.lock").write_text("999999999\n", encoding="utf-8")
+            (state_dir / "workflow-state.yaml").write_text(
+                "workflow:\n  task_id: FEATURE-001\n  status: IN_PROGRESS\n"
+                "  running_agents: [ali]\n", encoding="utf-8")
+            self.assertIsNone(m.lock_info(root)[0])
+            data = m.build_dashboard_data(root)
+            self.assertEqual(data["running"], [])
+            self.assertTrue(all(a["etat"] != "EN COURS" for a in data["agents"]))
 
     def test_invocation_suivante_avec_session(self):
         # Invocation suivante : reutilisation via --session <id>, pas de titre.
@@ -2509,6 +3082,16 @@ class TestPartConversion(unittest.TestCase):
             {"type": "text", "text": "Réponse visible"}, ctx, "prt_2")
         self.assertEqual(item["kind"], "text")
         self.assertEqual(item["text"], "Réponse visible")
+
+    def test_read_params_limit_avant_offset(self):
+        item = self.ns["_part_to_item"](
+            {"type": "tool", "tool": "read", "callID": "c1",
+             "state": {"status": "completed",
+                       "input": {"filePath": ".opencode/resume/plan.txt",
+                                 "offset": 275, "limit": 100},
+                       "output": "contenu"}},
+            self._ctx(), "prt_read")
+        self.assertEqual(item["params"], "limit=100, offset=275")
 
     def test_reasoning_avec_texte_reste_reasoning(self):
         item = self.ns["_part_to_item"](

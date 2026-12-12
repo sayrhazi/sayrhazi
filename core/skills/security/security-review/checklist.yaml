@@ -1,0 +1,17 @@
+items:
+  - id: autorisation-chaque-route
+    label: Chaque route verifie role et ressource (IDOR inclus), deni par defaut.
+    verifier: [security]
+    required: true
+  - id: aucun-secret-expose
+    label: Aucun secret dans le code, les logs, les erreurs ni les rapports.
+    verifier: [security]
+    required: true
+  - id: constats-preuves
+    label: Chaque constat a fichier:ligne, scenario, impact et correctif.
+    verifier: [security]
+    required: true
+  - id: dependances-auditees
+    label: Vulnerabilites connues auditees, correctif disponible distingue d'une montee majeure.
+    verifier: [security]
+    required: false

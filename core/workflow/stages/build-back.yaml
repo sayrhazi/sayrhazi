@@ -1,5 +1,5 @@
 # Etape : implementation backend (Bamse).
-id: buildback
+id: build-back
 agent: build-back
 requires:
   - plan.txt
@@ -7,4 +7,4 @@ produces:
   - backend.txt
 next:
   success: review
-  failure: buildfront
+  failure: build-front

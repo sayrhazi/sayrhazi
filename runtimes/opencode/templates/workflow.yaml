@@ -4,7 +4,8 @@
 # `auto: true` = transition prise en charge par le watcher ; `auto: false` =
 # orchestration humaine. Automatiques : review, security et visual_qa (si
 # requis dans sayrhazi.yaml), rework (retour vers build-back sur CORRECTIONS),
-# rework_qa (retour vers build-back sur qa.txt À COMPLÉTER).
+# rework_qa (retour vers build-back sur qa.txt À COMPLÉTER), rework_front
+# (retour vers build-front sur corrections d'interface de la QA).
 # Vérifié par `tunda sayrhazi` (présence + validité, jamais bloquant).
 workflow:
   mode: supervised
@@ -12,14 +13,14 @@ workflow:
   max_parallel_agents: 3
 
 stages:
-  - id: buildback
+  - id: build-back
     agent: build-back
     trigger:
       report: plan.txt
       status: VALIDÉ
     auto: false
 
-  - id: buildfront
+  - id: build-front
     agent: build-front
     condition: design_required
     trigger:
@@ -62,4 +63,12 @@ stages:
     trigger:
       report: qa.txt
       status: À COMPLÉTER
+    auto: true
+
+  # Défaut d'interface relevé par la QA : retour à Ali, propriétaire du frontend.
+  - id: rework_front
+    agent: build-front
+    trigger:
+      report: qa.txt
+      status: CORRECTIONS NÉCESSAIRES
     auto: true

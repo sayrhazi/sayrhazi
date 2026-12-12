@@ -19,6 +19,7 @@ output:
     - recommandations
     - limites
     - verdict
+    - next_agents (uniquement si CORRECTIONS NECESSAIRES : build-front|build-back|architect)
   verdicts:
     - VALIDÉ
     - VALIDÉ AVEC RÉSERVES
@@ -27,3 +28,4 @@ permissions:
   code: none
 rules:
   - ne rend pas de verdict securite (autorite Hifadhui)
+  - declare le destinataire des corrections (next_agents) quand il les demande

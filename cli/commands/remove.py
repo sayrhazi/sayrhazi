@@ -26,6 +26,9 @@ import shutil
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "engine"))
+from skill_registry import MANIFEST_NAME, load_manifest  # noqa: E402
+
 # Fichiers .py noyau à retirer (copie synchronisée de engine/installer.py ;
 # chemins relatifs à `.opencode/`). Inclut les résidus des installs anciennes.
 NUCLEUS_PY = (
@@ -46,6 +49,20 @@ NUCLEUS_DIRS = (
 )
 
 
+def skills_targets(opencode: Path) -> list[Path]:
+    """Skills gerees par Sayrhazi (manifeste) : jamais `skills/local/`."""
+    targets: list[Path] = []
+    skills_root = opencode / "skills"
+    for key in load_manifest(skills_root):
+        path = skills_root / key
+        if path.is_dir():
+            targets.append(path)
+    manifest = skills_root / MANIFEST_NAME
+    if manifest.is_file():
+        targets.append(manifest)
+    return targets
+
+
 def noyau_targets(opencode: Path) -> list[Path]:
     targets: list[Path] = []
     for name in NUCLEUS_PY:
@@ -56,6 +73,7 @@ def noyau_targets(opencode: Path) -> list[Path]:
         path = opencode / name
         if path.is_dir():
             targets.append(path)
+    targets.extend(skills_targets(opencode))
     return targets
 
 
@@ -83,7 +101,7 @@ def main() -> int:
 
     print()
     print("JAMAIS touches : agent/, resume/, history/, backup/, features/,")
-    print("sayrhazi.yaml, workflow.yaml, models.yaml, opencode.json, AGENTS.md,")
+    print("skills/local/, sayrhazi.yaml, workflow.yaml, models.yaml, opencode.json, AGENTS.md,")
     print("node_modules/, package.json, package-lock.json, bun.lock, .gitignore.")
     if not args.yes:
         print()

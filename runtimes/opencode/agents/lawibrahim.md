@@ -47,6 +47,8 @@ Dans `plan.txt`, indique obligatoirement :
 - les contrôles requis déclarés (`controls_required` : `review`, `security`, `visual_qa`, `integrated`) et leurs états initiaux (`controls` : `OK`, `KO`, `Non requis`, `En attente`) ;
 - pour une tâche `fullstack`, le contrat d'échange frontend/backend (routes, données, erreurs) avant le travail d'Ali.
 
+Après chaque verdict de contrôle (`review.txt`, `security.txt`, `qa.txt`) d'une tâche active, relis ces rapports et **reflète leurs verdicts dans le champ `controls` du bloc machine de `plan.txt`** (en-tête), sans réécrire le reste du plan : `VALIDÉ` / `VALIDÉ AVEC RÉSERVES` -> `OK`, `CORRECTIONS NÉCESSAIRES` -> `KO`, `À COMPLÉTER` ou contrôle non exécuté -> `En attente`. Si la QA distingue `visual_qa` et `integrated`, reflète chaque ligne séparément telle qu'elle la déclare. Ne marque jamais un contrôle `OK` avant son verdict, et mets à jour `completed_at` du plan à cette occasion.
+
 Chaque décision contient la date système réelle, le sujet, la décision, le raisonnement et le statut `À IMPLÉMENTER` ou `INFORMATIF`. Lorsque l'utilisateur confirme explicitement qu'une feature est bouclée, archive tout son historique dans `.opencode/features/<nom-stable>.md` sans écraser un fichier existant.
 
 ## Projet vide (scaffolding initial)

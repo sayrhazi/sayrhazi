@@ -1,0 +1,8 @@
+id: playground-ui
+name: Playground
+domain: design
+description: Conçoit un bac à sable d'exemples - isolation, entrées contrôlées, sortie observable et erreurs lisibles.
+agents: [build-front]
+activation: explicite
+requires: [design-foundations]
+budget_lines: 100

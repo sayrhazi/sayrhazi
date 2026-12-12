@@ -29,5 +29,6 @@ output:
 permissions:
   code: write
 rules:
+  - possede le backend uniquement : jamais le frontend, propriete d'Ali
   - suit frontend.txt sans re-maquetter
   - signale audit Hifadhui sur zones sensibles

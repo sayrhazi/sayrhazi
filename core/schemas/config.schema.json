@@ -82,6 +82,16 @@
       },
       "additionalProperties": false
     },
+    "skills": {
+      "type": "object",
+      "description": "Skills Sayrhazi chargees par les agents (D1). Absent = desactive. mode manuel : enabled + ids declares dans plan.txt ; disabled est absolu.",
+      "properties": {
+        "mode": {"enum": ["manuel", "off"]},
+        "enabled": {"type": "array", "items": {"type": "string"}},
+        "disabled": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
     "integration": {
       "type": "object",
       "required": ["docker_required", "docker_reason", "playwright_available"],

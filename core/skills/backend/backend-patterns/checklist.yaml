@@ -1,0 +1,17 @@
+items:
+  - id: entrees-validees
+    label: Toute entrée validee (type, bornes, whitelist) et autorisation verifiee.
+    verifier: [build-back, security]
+    required: true
+  - id: erreurs-stables
+    label: Erreurs 4xx utiles, 5xx generiques, aucun secret ni detail interne reflechi.
+    verifier: [build-back, security]
+    required: true
+  - id: transactions-migrations
+    label: Ecritures multiples transactionnelles, migration non destructive et testee.
+    verifier: [build-back]
+    required: true
+  - id: tests-cibles
+    label: Un test ou un controle par bug corrige et par invariant ajoute.
+    verifier: [build-back, reviewer]
+    required: false

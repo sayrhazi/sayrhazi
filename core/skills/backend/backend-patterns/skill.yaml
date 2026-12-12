@@ -1,0 +1,7 @@
+id: backend-patterns
+name: Patrons backend
+domain: backend
+description: Applique les patrons de service - frontieres de couche, validation, erreurs, transactions, autorisation, migrations et tests cibles.
+agents: [build-back]
+activation: explicite
+budget_lines: 130

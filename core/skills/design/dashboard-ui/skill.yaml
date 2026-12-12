@@ -1,0 +1,8 @@
+id: dashboard-ui
+name: Interface de dashboard
+domain: design
+description: Conçoit les écrans denses d'une application - navigation, tableaux, filtres, indicateurs et états de données.
+agents: [build-front]
+activation: explicite
+requires: [design-foundations]
+budget_lines: 120

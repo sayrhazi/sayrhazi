@@ -1,0 +1,17 @@
+items:
+  - id: besoin-confirme
+    label: Besoin reformule et confirme par l'utilisateur.
+    verifier: [architect]
+    required: true
+  - id: perimetre-explicite
+    label: Inclus, exclus et plus tard explicites.
+    verifier: [architect]
+    required: true
+  - id: criteres-observables
+    label: Chaque fonction a des criteres d'acceptation observables.
+    verifier: [architect, reviewer]
+    required: true
+  - id: hypotheses-visibles
+    label: Hypotheses ecrites et soumises, pas glissees dans le plan.
+    verifier: [architect]
+    required: false

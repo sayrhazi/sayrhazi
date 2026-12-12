@@ -1,0 +1,21 @@
+items:
+  - id: besoin-confirme
+    label: Besoin confirme explicitement par l'utilisateur avant plan.txt.
+    verifier: [architect]
+    required: true
+  - id: scope-et-agents
+    label: Scope classe et agents_required coherent (roles stables).
+    verifier: [architect]
+    required: true
+  - id: contrat-echange
+    label: Contrat d'echange ecrit pour un fullstack (routes, donnees, erreurs).
+    verifier: [architect]
+    required: false
+  - id: criteres-observables
+    label: Criteres d'acceptation observables et verifiables.
+    verifier: [architect, reviewer]
+    required: true
+  - id: skills-justifiees
+    label: Skills declarees existantes et justifiees par la methode, pas par un perimetre.
+    verifier: [architect]
+    required: false

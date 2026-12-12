@@ -47,8 +47,10 @@ DEFAULT_TRIGGERS = {"planning": None, "design": "plan.txt",
                     "security": "backend.txt", "visual_qa": "backend.txt"}
 
 # Statuts qui achèvent l'étape (le reste = non terminé ; CORRECTIONS et
-# qa.txt À COMPLÉTER rouvrent build-back).
-FINAL_STATUSES = {"architect": ("VALIDÉ",), "build-front": ("VALIDÉ",),
+# qa.txt À COMPLÉTER rouvrent build-back). Pour build-front, `VALIDÉ` reste
+# accepté en lecture pour les anciens rapports ; les fiches actuelles
+# écrivent `TERMINÉ`.
+FINAL_STATUSES = {"architect": ("VALIDÉ",), "build-front": ("TERMINÉ", "VALIDÉ"),
                   "build-back": ("TERMINÉ",),
                   "reviewer": ("VALIDÉ", "VALIDÉ AVEC RÉSERVES"),
                   "security": ("VALIDÉ", "VALIDÉ AVEC RÉSERVES"),
@@ -280,6 +282,14 @@ def reconcile(project_root: Path | str, task_id: str | None = None) -> tuple[dic
         if "implementation" not in pending:
             pending.append("implementation")
         notes.append("qa.txt à compléter : implementation à reprendre")
+    # Un défaut d'interface relevé par la QA rouvre la conception : Ali est
+    # propriétaire du frontend (routage miroir de l'étape rework_front).
+    if qa_data is not None and normalize_status(qa_data.get("status", "")) == "CORRECTIONS NÉCESSAIRES":
+        if "design" in completed:
+            completed.remove("design")
+        if "design" not in pending:
+            pending.append("design")
+        notes.append("qa.txt demande des corrections d'interface : design à reprendre")
 
     current = [s for s in pending if triggers.get(s) is None or triggers.get(s) in valid]
     waiting = [s for s in pending if s not in current]

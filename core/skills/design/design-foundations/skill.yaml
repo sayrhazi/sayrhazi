@@ -1,0 +1,7 @@
+id: design-foundations
+name: Fondations visuelles
+domain: design
+description: Pose les tokens (palette, typographie, espacements, rayons, motion, themes) avant tout ecran.
+agents: [build-front]
+activation: explicite
+budget_lines: 120

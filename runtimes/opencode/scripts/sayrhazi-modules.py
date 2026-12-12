@@ -156,12 +156,41 @@ def tail_lines_today(path: Path) -> list:
             and m.group(0) == last_day]
 
 
+def _pid_alive(pid: int) -> bool:
+    """Processus vivant ? Sans os.kill (bloquant sur Windows si mort)."""
+    if pid is None or pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x00100000, False, pid)
+            if not handle:
+                return False
+            kernel32.CloseHandle(handle)
+            return True
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def lock_info(project_root: Path):
     path = project_root / ".opencode" / "state" / "watcher.lock"
     try:
         content = path.read_text(encoding="utf-8", errors="replace").strip()
         pid = int(content.split()[0])
         age = time.time() - path.stat().st_mtime
+        # Verrou perime (processus mort) : aucun watcher ne tourne.
+        if not _pid_alive(pid):
+            return None, age
         return pid, age
     except (OSError, ValueError, IndexError):
         return None, None
@@ -463,6 +492,10 @@ def build_dashboard_data(project_root: Path) -> dict:
 
         running = state.get("running_agents")
         running = running if isinstance(running, list) else _flow_items(running or "[]")
+        # Watcher arrete (aucun verrou vivant) : les running_agents persistes
+        # sont perimes, ni point vert ni etat EN COURS ne doivent subsister.
+        if pid is None:
+            running = []
 
         report_path = resume / report_file
         if report_file == "fullstack.txt":

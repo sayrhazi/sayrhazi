@@ -2,7 +2,7 @@
 # Ce fichier décrit le projet courant ; il ne lance aucun service.
 workflow:
   name: Sayrhazi # Ne pas modifier
-  version: "0.17.5" # Ne pas modifier
+  version: "0.18.0" # Ne pas modifier
 
 project:
   name: A_COMPLETER # Renseigner le nom du projet
@@ -44,11 +44,21 @@ quality:
   design_required: false
   required_checks: []
 
+skills:
+  # Skills Sayrhazi : doctrine modulaire chargee par les agents (docs/skills.md).
+  # mode off (defaut) ne charge rien ; manuel charge enabled + les ids declares
+  # dans plan.txt (`skills: [id]`). disabled est absolu, jamais reintroduit.
+  mode: off
+  enabled: []
+  disabled: []
+
 session:
   # Politique de rotation des sessions OpenCode (watcher). OpenCode est l'unique
   # autorité sur les métriques du contexte (tokens, fenêtre, compaction) ;
   # Sayrhazi ne consomme que ces données et applique son propre seuil.
   max_usage: 85 # pourcentage d'usage au-delà duquel une nouvelle session est ouverte
+  # Durée max d'un appel agent (secondes) : au-delà, tout l'arbre de processus est arrêté.
+  call_timeout: 7200
 
 integration:
   docker_required: false

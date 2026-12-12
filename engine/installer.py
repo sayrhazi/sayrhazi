@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_sync import sync_home_opencode
 from updater import migrate_config
 from gitignore import ensure_gitignore
+from skill_registry import install_skills
 
 
 def install_project(project: Path, core: Path) -> None:
@@ -83,6 +84,12 @@ def install_project(project: Path, core: Path) -> None:
     models = core / "core" / "runtime" / "models.yaml"
     if models.is_file() and not (opencode / "models.yaml").is_file():
         shutil.copy2(models, opencode / "models.yaml")
+
+    # Skills du noyau : copiees si absentes, jamais ecrasees (les skills du
+    # projet vivent dans .opencode/skills/local/).
+    installed_skills = install_skills(core, project)
+    if installed_skills:
+        print("Skills installees : " + ", ".join(installed_skills))
 
 
 def main() -> int:

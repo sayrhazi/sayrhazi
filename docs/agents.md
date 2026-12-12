@@ -6,11 +6,11 @@ Lawibrahim discute avec l'utilisateur, explore les options et clarifie les compr
 
 ## Bamse - backend et logique serveur
 
-Bamse inspecte le projet, applique les décisions validées, implémente la tâche et exécute les vérifications pertinentes. Il archive l'ancien `backend.txt` (ou sa section de `fullstack.txt`), puis écrit le nouvel état. Il suit la structure visuelle de `frontend.txt` sans la re-maquetter.
+Bamse inspecte le projet, applique les décisions validées, implémente la tâche et exécute les vérifications pertinentes. Il possède le backend : serveur, API, données, migrations et scripts serveur, seul périmètre qu'il modifie. Il archive l'ancien `backend.txt` (ou sa section de `fullstack.txt`), puis écrit le nouvel état. Il suit la structure visuelle de `frontend.txt` sans la re-maquetter.
 
 ## Ali - interface frontend
 
-Ali pose les briques visuelles à partir de `plan.txt` : maquettes, écrans, composants, responsive, thèmes. Il écrit `frontend.txt` ou met à jour sa section de `fullstack.txt`. Il crée la structure visuelle neuve, ne modifie ni l'existant ni la logique. Sa méthode : cadrer la cible selon `project.type` (`application` → dashboard, `website` → landing, `api` → portail docs, `library` → docs et playground), chercher 2 à 3 références réelles citées (retenu et rejeté), fonder (palette hex, font-family, tokens) avant de maquetter, sans plagier (systèmes et proportions empruntés, assets jamais copiés, sources créditées).
+Ali possède le frontend : il pose les briques visuelles à partir de `plan.txt` (maquettes, écrans, composants, responsive, thèmes) et les implémente, en création comme en modification, sans jamais toucher au backend ni aux règles métier. Il écrit `frontend.txt` ou met à jour sa section de `fullstack.txt`. Il déclare son avancement (`EN COURS`, `TERMINÉ`, `BLOQUÉ`) et s'auto-évalue (`PROPOSÉ`, `CONFORME`) ; seul Zawadi émet le verdict QA (`VALIDÉ`), et un défaut d'interface qu'elle relève renvoie Ali en rework. Sa méthode : cadrer la cible selon `project.type` (`application` → dashboard, `website` → landing, `api` → portail docs, `library` → docs et playground), chercher 2 à 3 références réelles citées (retenu et rejeté), fonder (palette hex, font-family, tokens) avant de maquetter, sans plagier (systèmes et proportions empruntés, assets jamais copiés, sources créditées).
 
 ## Hadji - qualité générale
 
@@ -30,11 +30,11 @@ Le flux de base est :
 
 ```text
 Projet existant, tâche visuelle : Lawibrahim → Ali → Bamse → Hadji
-Projet vierge                   : Lawibrahim → Bamse (squelette) → Ali → Bamse → Hadji
+Projet vierge                   : Lawibrahim → Ali (structure frontend) → Bamse (backend) → Hadji
 Tâche non visuelle              : Lawibrahim → Bamse → Hadji
 ```
 
-Ali n'intervient que si la tâche a une composante visuelle, et toujours après que la structure d'accueil existe (posée par Bamse sur projet vierge). Hifadhui intervient lorsque la tâche comporte un risque de sécurité. Zawadi intervient lorsque le rendu ou le parcours utilisateur doivent être observés. L'ordre peut être adapté par le projet, mais les responsabilités ne doivent pas être mélangées.
+Ali n'intervient que si la tâche a une composante visuelle ; sur projet vierge, il pose lui-même la structure d'accueil frontend, puis Bamse implémente le backend. Hifadhui intervient lorsque la tâche comporte un risque de sécurité. Zawadi intervient lorsque le rendu ou le parcours utilisateur doivent être observés, et seule émet le verdict QA. L'ordre peut être adapté par le projet, mais les responsabilités ne doivent pas être mélangées.
 
 ## Règle commune
 

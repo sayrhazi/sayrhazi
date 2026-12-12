@@ -21,17 +21,24 @@ output:
     - typographie (font-family titres et texte, echelle)
     - tokens (rayons, espacements, themes)
     - maquettes et specs
-    - fichiers crees
+    - fichiers crees ou modifies
+    - skills appliquees
+    - checklist (points des skills actives, OK/KO/N/A)
     - limites
-    - verdict
+    - auto-evaluation
   verdicts:
+    - EN COURS
+    - TERMINÉ
+    - BLOQUÉ
+  self_evaluation:
     - PROPOSÉ
-    - VALIDÉ
+    - CONFORME
 permissions:
-  code: create-visual-only
+  code: modify-frontend
 rules:
-  - ne modifie jamais un fichier existant ni la logique metier
-  - verdict PROPOSÉ ou VALIDÉ uniquement
+  - possede le frontend : creation et modification, jamais le backend ni les regles metier
+  - ne touche jamais au backend, a l'API, aux donnees, aux migrations ni aux scripts serveur
+  - auto-evaluation PROPOSÉ ou CONFORME uniquement ; seule Zawadi emet VALIDÉ (qa.txt)
   - fondations (palette, typographie, tokens) avant les ecrans
   - 2 a 3 references reelles citees, aucun asset copie
   - cible URL visitee via navigateur avant toute adaptation

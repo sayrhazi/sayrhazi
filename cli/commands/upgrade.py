@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""CLI upgrade - met a jour le noyau Sayrhazi installe (machine)."""
+"""CLI upgrade - met a jour le noyau Sayrhazi installe via npm (machine).
+
+Comportement canonique (identique en CMD et PowerShell) : la version courante
+est celle du paquet npm installe (`npm root -g`/sayrhazi/VERSION), jamais
+celle d'un depot de developpement ; la derniere version vient du registre
+npm. Si l'installe est deja a jour (ou plus recent que le publie), rien a faire.
+"""
 from __future__ import annotations
 
 import argparse
@@ -8,7 +14,27 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "engine"))
-from version_check import latest_version, _fetch_latest  # noqa: E402
+from version_check import latest_version, _fetch_latest, _npm_argv, is_up_to_date  # noqa: E402
+
+
+def _installed_npm_version(fallback: str = "") -> str:
+    """Version du paquet sayrhazi installe globalement via npm.
+
+    Repli sur `fallback` (VERSION du code lanceur) si npm/prefix est illisible.
+    """
+    try:
+        result = subprocess.run(
+            _npm_argv("root", "-g"),
+            capture_output=True, text=True, timeout=10,
+        )
+        root = (result.stdout or "").strip()
+        if result.returncode == 0 and root:
+            version = (Path(root) / "sayrhazi" / "VERSION").read_text(encoding="utf-8").strip()
+            if version:
+                return version
+    except Exception:
+        pass
+    return fallback
 
 
 def main() -> int:
@@ -16,12 +42,13 @@ def main() -> int:
     parser.add_argument("--yes", action="store_true", help="sans confirmation")
     args = parser.parse_args()
 
-    print("Noyau actuel : ", end="")
     try:
         core = Path(__file__).resolve().parent.parent.parent
-        print((core / "VERSION").read_text(encoding="utf-8").strip())
+        local_version = (core / "VERSION").read_text(encoding="utf-8").strip()
     except OSError:
-        print("(inconnu)")
+        local_version = ""
+    current = _installed_npm_version(local_version)
+    print("Noyau actuel (npm) : " + (current or "(inconnu)"))
 
     print("Recherche de la derniere version sur npm...")
     lv = _fetch_latest()
@@ -30,9 +57,13 @@ def main() -> int:
         return 2
     print("Derniere version : " + lv)
 
+    if is_up_to_date(current, lv):
+        print("Deja a jour (derniere version npm : " + lv + ").")
+        return 0
+
     if not args.yes:
         try:
-            resp = input("Installer " + lv + " via npm ? [o/N] ").strip().lower()
+            resp = input("Installer " + lv + " via npm ? [O/N] ").strip().lower()
         except EOFError:
             resp = ""
         if resp not in ("o", "oui", "y", "yes"):
@@ -41,7 +72,7 @@ def main() -> int:
 
     try:
         proc = subprocess.run(
-            ["npm", "install", "-g", "sayrhazi@latest"],
+            _npm_argv("install", "-g", "sayrhazi@latest"),
             check=False,
         )
         if proc.returncode != 0:

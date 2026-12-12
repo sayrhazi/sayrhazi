@@ -1,5 +1,5 @@
 # Etape : interface frontend (Ali), si composante visuelle.
-id: buildfront
+id: build-front
 agent: build-front
 condition: design_required
 requires:
@@ -7,5 +7,5 @@ requires:
 produces:
   - frontend.txt
 next:
-  success: buildback
-  failure: buildfront
+  success: build-back
+  failure: build-front

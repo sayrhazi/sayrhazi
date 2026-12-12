@@ -61,7 +61,7 @@ class TestCli(unittest.TestCase):
             wf = Path(tmp) / ".opencode" / "workflow.yaml"
             self.assertTrue(wf.is_file())
             text = wf.read_text(encoding="utf-8")
-            for expected in ("id: buildback", "agent: build-back", "id: buildfront",
+            for expected in ("id: build-back", "agent: build-back", "id: build-front",
                              "agent: build-front", "report: backend.txt", "id: rework_qa"):
                 self.assertIn(expected, text)
             for obsolete in ("build.txt", "design.txt", "id: implementation", "agent: builder"):
@@ -75,6 +75,23 @@ class TestCli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             r = subprocess.run(MAIN + ["check", tmp], capture_output=True, text=True)
             self.assertIn("Tunda sayrhazi", r.stdout)
+
+    def test_skills_enable_disable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run(MAIN + ["install", "--project", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = subprocess.run(MAIN + ["skills", "--action", "enable", "--id", "design-foundations",
+                                       "--project", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            cfg = (Path(tmp) / ".opencode" / "sayrhazi.yaml").read_text(encoding="utf-8")
+            self.assertIn("enabled: [design-foundations]", cfg)
+            self.assertIn("mode: manuel", cfg)
+            r = subprocess.run(MAIN + ["skills", "disable", "--id", "design-foundations",
+                                       "--project", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            cfg = (Path(tmp) / ".opencode" / "sayrhazi.yaml").read_text(encoding="utf-8")
+            self.assertIn("disabled: [design-foundations]", cfg)
+            self.assertIn("enabled: []", cfg)
 
 
 if __name__ == "__main__":

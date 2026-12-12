@@ -64,6 +64,7 @@ parse_workflow_minimal = _ww.parse_workflow_minimal
 select_auto_stages = _ww.select_auto_stages
 eligible_transitions = _ww.eligible_transitions
 run_branches = _ww.run_branches
+cancel_active_agent_calls = _ww.cancel_active_agent_calls
 max_parallel_agents = _ww.max_parallel_agents
 watched_reports = _ww.watched_reports
 parse_report_file = _ww.parse_report_file
@@ -149,14 +150,22 @@ class WatcherEngine:
 
     def stop(self, timeout: float = 15.0) -> bool:
         with self._lock:
-            if not self.running:
+            if not self.running and not (self._thread is not None and self._thread.is_alive()):
                 return False
             self._stop.set()
+        # Arret immediat : les appels agents en cours (jusqu'a 2 h) sont tues,
+        # sinon le thread resterait bloque dans run_command malgre le signal.
+        try:
+            killed = cancel_active_agent_calls()
+            if killed:
+                print(f"[watcher] arret : {killed} appel(s) agent interrompu(s).")
+        except Exception as exc:
+            print(f"[watcher] arret : interruption des appels ignoree ({exc})")
         if self._thread is not None:
             self._thread.join(timeout=timeout)
         with self._lock:
-            self.running = False
-        return True
+            self.running = bool(self._thread is not None and self._thread.is_alive())
+        return not self.running
 
     def status(self) -> dict:
         with self._lock:
@@ -1763,10 +1772,10 @@ def _part_to_item(payload, ctx, part_id=""):
                         })
 
         # Parametres d'appel affiches entre crochets (comme la TUI) :
-        # read [offset=30, limit=40], grep [pattern=..., include=...]
+        # read [limit=40, offset=30], grep [pattern=..., include=...]
         params = []
         if isinstance(input_data, dict):
-            for key in ("offset", "limit"):
+            for key in ("limit", "offset"):
                 if input_data.get(key) is not None:
                     params.append(f"{key}={input_data.get(key)}")
             for key in ("pattern", "include", "output_mode", "path"):

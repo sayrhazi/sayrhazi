@@ -1,0 +1,8 @@
+id: landing-ui
+name: Page vitrine
+domain: design
+description: Conçoit une landing - une offre, une audience, une action - avec structure, argument et preuve.
+agents: [build-front]
+activation: explicite
+requires: [design-foundations]
+budget_lines: 110

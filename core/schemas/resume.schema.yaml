@@ -2,7 +2,7 @@
 resume:
   fields:
     plan.txt: {cumulatif: true, archive_vers: features}
-    frontend.txt: {verdicts: [PROPOSÉ, VALIDÉ]}
+    frontend.txt: {statuses: [EN COURS, TERMINÉ, BLOQUÉ], verdicts: [PROPOSÉ, CONFORME]}
     backend.txt: {verdicts: [EN COURS, TERMINÉ, BLOQUÉ]}
     review.txt: {verdicts: [VALIDÉ, VALIDÉ AVEC RÉSERVES, CORRECTIONS NÉCESSAIRES]}
     security.txt: {verdicts: [VALIDÉ, VALIDÉ AVEC RÉSERVES, CORRECTIONS NÉCESSAIRES]}

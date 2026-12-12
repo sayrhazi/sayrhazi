@@ -1,0 +1,8 @@
+id: docs-portal-ui
+name: Portail de documentation
+domain: design
+description: Conçoit un portail de docs - navigation, recherche, articles, blocs de code et sommaire.
+agents: [build-front]
+activation: explicite
+requires: [design-foundations]
+budget_lines: 100
