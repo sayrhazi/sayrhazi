@@ -6,7 +6,8 @@
 #
 # Fonctions : Sayrhazi, tunda, update, info, remove
 #             (+ Sayrhazi-Install/Check/Update).
-# Les flags (-*, ex. --version) vont au CLI ; un chemin va à l'installeur.
+# Sur la machine de developpement du noyau (SAYRHAZI_HOME defini), le depot
+# est canonique ; sans SAYRHAZI_HOME, repli sur le shim npm installe.
 # Bash sensible à la casse : `Sayrhazi` (fonction) et `sayrhazi` (bin npm) coexistent.
 
 $env:PYTHONIOENCODING = "utf-8"
@@ -70,55 +71,18 @@ function remove {
 
 function Sayrhazi {
     param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Args)
-    if ($Args.Count -ge 1 -and $Args[0] -like "-*") {
+    # Machine de developpement du noyau : SAYRHAZI_HOME pointe le depot en
+    # cours, il est canonique pour toutes les commandes. Sans SAYRHAZI_HOME,
+    # repli sur le shim npm installe.
+    if ($env:SAYRHAZI_HOME) {
         python "$env:SAYRHAZI_HOME\cli\main.py" @Args
         return
     }
-    $sub = ""
-    $path = "."
-    if ($Args.Count -ge 1) {
-        if ($Args[0] -in @("check", "tunda", "info", "update", "remove", "install", "server")) {
-            $sub = $Args[0]
-            if ($Args.Count -ge 2) { $path = $Args[1] }
-        } else {
-            $path = $Args[0]
-        }
+    $npmDir = if ($env:APPDATA) { Join-Path $env:APPDATA "npm" } else { Join-Path $HOME "AppData\Roaming\npm" }
+    foreach ($shimName in @("sayrhazi.ps1", "sayrhazi.cmd")) {
+        $shim = Join-Path $npmDir $shimName
+        if (Test-Path -LiteralPath $shim) { & $shim @Args; return }
     }
-    if ($sub -eq "check") { Sayrhazi-Check $path }
-    elseif ($sub -eq "tunda") { python "$env:SAYRHAZI_HOME\cli\main.py" tunda --project $path }
-    elseif ($sub -eq "info") { python "$env:SAYRHAZI_HOME\cli\main.py" info --project $path }
-    elseif ($sub -eq "update") { Sayrhazi-Update $path }
-    elseif ($sub -eq "remove") {
-        $yes = $Args -contains "--yes"
-        python "$env:SAYRHAZI_HOME\cli\main.py" remove --project $path
-        if ($LASTEXITCODE -eq 3) { return }
-        if ($LASTEXITCODE -ne 0) { return }
-        if (-not $yes) {
-            $ans = Read-Host "Supprimer vraiment ces fichiers ? (tapez yes)"
-            if ($ans -ne "yes") { Write-Host "Annule, rien n'a ete supprime."; return }
-        }
-        python "$env:SAYRHAZI_HOME\cli\main.py" remove --project $path --yes
-    }
-    elseif ($sub -eq "server") {
-        python "$env:SAYRHAZI_HOME\cli\main.py" server --root $path
-    }
-    elseif ($sub -eq "install") {
-        python "$env:SAYRHAZI_HOME\engine\banner.py" sayrhazi
-        Sayrhazi-Install $path
-        if (-not $?) { Write-Host "Installation echouee." -ForegroundColor Red; return }
-        Sayrhazi-Check $path
-    }
-    else {
-        python "$env:SAYRHAZI_HOME\engine\banner.py" sayrhazi
-        Sayrhazi-Install $path
-        if (-not $?) {
-            Write-Host "Installation echouee." -ForegroundColor Red
-            return
-        }
-        Sayrhazi-Check $path
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "Install OK, mais config incomplete : complete .opencode/sayrhazi.yaml (A_COMPLETER restant)." -ForegroundColor Yellow
-        }
-    }
+    Write-Host "Sayrhazi introuvable : definissez SAYRHAZI_HOME ou installez-le via npm." -ForegroundColor Red
 }
 

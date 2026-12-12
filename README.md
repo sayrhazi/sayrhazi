@@ -10,7 +10,7 @@
 ║    \___ \ / _` | | | | '__| '_ \ / _` |_  / | |   ║
 ║     ___) | (_| | |_| | |  | | | | (_| |/ /__| |   ║
 ║    |____/ \__,_|\__, |_|  |_| |_|\__,_/_____|_|   ║
-║                 |___/  v0.17.5 - sayrhazi         ║
+║                 |___/  v0.18.0 - sayrhazi         ║
 ║                                                   ║
 ╚═══════════════════════════════════════════════════╝
 ```
@@ -52,8 +52,8 @@ Tous les agents respectent les règles communes (`AGENTS.md` du projet) : lire `
 | Agent | Fichier | Rôle | Modèle | Couleur |
 |---|---|---|---|---|
 | **Lawibrahim** | `agent/lawibrahim.md` | Partenaire de réflexion - clarifie le besoin, classe le scope (`frontend`, `backend`, `fullstack`), déclare les contrôles requis et le contrat d'échange. N'implémente et ne review jamais. Archive les features bouclées dans `.opencode/features/`. | `opencode/big-pickle` | `#8B5CF6` |
-| **Ali** | `agent/ali.md` | Interface frontend - maquettes, écrans, composants, responsive, thèmes. Écrit `frontend.txt` (scope `frontend`) ou sa section de `fullstack.txt` (scope `fullstack`, d'abord, avant Bamse). Ne touche ni à l'existant ni à la logique. | `opencode/big-pickle` (vision) | `#3B82F6` |
-| **Bamse** | `agent/bamse.md` | Backend et logique serveur - implémente à partir de `plan.txt`, vérifie, écrit `backend.txt` (scope `backend`) ou sa section de `fullstack.txt` (scope `fullstack`, après Ali seulement). Seul à modifier le code existant et la logique. | `opencode/big-pickle` | `#22C55E` |
+| **Ali** | `agent/ali.md` | Interface frontend - maquettes, écrans, composants, responsive, thèmes et implémentation frontend. Écrit `frontend.txt` (scope `frontend`) ou sa section de `fullstack.txt` (scope `fullstack`, d'abord, avant Bamse). Possède le frontend : crée et modifie l'interface, jamais le backend ni les règles métier. Auto-évalue son travail (`PROPOSÉ` / `CONFORME`) ; Zawadi seule émet le verdict QA (`VALIDÉ`). | `opencode/big-pickle` (vision) | `#3B82F6` |
+| **Bamse** | `agent/bamse.md` | Backend et logique serveur - implémente à partir de `plan.txt`, vérifie, écrit `backend.txt` (scope `backend`) ou sa section de `fullstack.txt` (scope `fullstack`, après Ali seulement). Possède le backend : seul à modifier le serveur, l'API, les données, les migrations et les scripts serveur. | `opencode/big-pickle` | `#22C55E` |
 | **Hadji** | `agent/hadji.md` | Reviewer qualité - bugs, régressions, architecture, performance. Rend le verdict qualité final (`VALIDÉ` / `VALIDÉ AVEC RÉSERVES` / `CORRECTIONS NÉCESSAIRES`). **Ne couvre pas la sécurité.** | `opencode/big-pickle` | `#F59E0B` |
 | **Hifadhui** | `agent/hifadhui.md` | Spécialiste sécurité - injections, auth/sessions, secrets, dépendances, contrôle d'accès. Son verdict KO bloque la clôture et l'archivage. | `opencode/big-pickle` | `#EF4444` |
 | **Zawadi** | `agent/zawadi.md` | Testeuse QA visuelle et fonctionnelle - rendu réel, responsive, modes clair/sombre, parcours. Teste après Ali (frontal) et/ou après Bamse (parcours intégré) selon le plan. Ne déduit jamais un rendu du seul code. | `opencode/big-pickle` (vision) | `#14B8A6` |
@@ -110,7 +110,7 @@ Sayrhazi/      # noyau : core, runtimes/opencode, engine, cli, tests, docs
 MonProjet/     # projet : code + .opencode/ + AGENTS.md
 ```
 
-Chaque projet possède sa propre copie de `.opencode/agent/` (`sayrhazi.yaml`, `workflow.yaml`, `opencode.json`, `resume/`, `history/`, `features/`, `state/` local à ignorer par git). Le runtime (watcher, serveur, dashboard) est servi depuis le noyau Sayrhazi installé. `.opencode/workflow.yaml` décrit le parcours déclaratif (étapes `buildback`, `buildfront`, `review`, `security`, `visual_qa`, `rework`, `rework_qa` ; déclencheurs et conditions) : la construction reste orchestrée par l'humain, les transitions de review, sécurité, QA et reprise sont automatiques. Les rapports et historiques ne sont jamais partagés entre projets. Les agents ne supposent jamais le nom du projet : ils lisent `.opencode/sayrhazi.yaml`.
+Chaque projet possède sa propre copie de `.opencode/agent/` (`sayrhazi.yaml`, `workflow.yaml`, `opencode.json`, `resume/`, `history/`, `features/`, `state/` local à ignorer par git). Le runtime (watcher, serveur, dashboard) est servi depuis le noyau Sayrhazi installé. `.opencode/workflow.yaml` décrit le parcours déclaratif (étapes `build-back`, `build-front`, `review`, `security`, `visual_qa`, `rework`, `rework_qa`, `rework_front` ; déclencheurs et conditions) : la construction reste orchestrée par l'humain, les transitions de review, sécurité, QA et reprise sont automatiques. Les rapports et historiques ne sont jamais partagés entre projets. Les agents ne supposent jamais le nom du projet : ils lisent `.opencode/sayrhazi.yaml`.
 
 Par défaut, `opencode.json` demande `question` et `external_directory` en mode `ask` (modals natives d'OpenCode) ; `sayrhazi update` ajoute ces clés si elles sont absentes (sans écraser les vôtres) et crée `opencode.json` selon le template du noyau.
 
@@ -154,6 +154,7 @@ Les crochets indiquent un argument optionnel : sans argument, la commande vise l
 | `sayrhazi info [chemin]` | renseigne | Banner + versions noyau/installé, agents présents, rapports (lecture seule) |
 | `sayrhazi remove [chemin] [--yes]` | retire prudemment | Simulation puis confirmation ; fichiers noyau seuls, jamais config/rapports/historique |
 | `sayrhazi server [--port N] [--root chemin]` | dashboard web | Lance le serveur depuis le noyau installé : http://localhost:8363 par défaut (dashboard + conversations avec les agents) |
+| `sayrhazi skills [--action list/info/enable/disable] [--id <skill>]` | skills | Catalogue, résolution et activation des skills du projet (`docs/skills.md`) |
 | `sayrhazi --version` | version | Affiche la version du noyau |
 
 ## Zawadi et Playwright (optionnel)
@@ -180,7 +181,7 @@ Le `deny` global empêche les autres agents d'y accéder ; seuls `ali.md` (obser
 
 ## Automatisation
 
-Le cœur fonctionne manuellement ; `watch-work.py` (dans le noyau installé, piloté par le dashboard) est un moteur piloté par `.opencode/workflow.yaml` : chaque étape `auto: true` déclenche l'agent du rôle si rapport, statut, condition et sortie le permettent (`review` toujours, `security`/`visual_qa` si requis, `rework` vers Bamse sur corrections ; Ali manuel). Pour le scope `fullstack`, Bamse ne démarre que quand la section frontend d'Ali est `TERMINÉ`. Les étapes éligibles ensemble partent en parallèle (bornées par `max_parallel_agents`), convergence journalisée, échec isolé. Les serveurs (`yarn dev`) vivent hors des agents via `services.py` (`start/stop/status/logs`) : les agents utilisent l'URL sans jamais la gérer. `tunda` affiche les agents requis par la configuration. Le reste du flux est prescrit par scope mais orchestré par l'humain. Il refuse les rapports incomplets (contrat `task_id` + `agent` + `status` + `completed_at`, voir `docs/reports.md`), empêche les doubles déclenchements et applique un timeout. `tunda` signale les rapports non conformes sans bloquer. Pas de retour auto vers Bamse, pas de boucle après review négative : les décisions restent humaines.
+Le cœur fonctionne manuellement ; `watch-work.py` (dans le noyau installé, piloté par le dashboard) est un moteur piloté par `.opencode/workflow.yaml` : chaque étape `auto: true` déclenche l'agent du rôle si rapport, statut, condition et sortie le permettent (`review` toujours, `security`/`visual_qa` si requis, `rework` et `rework_qa` vers Bamse, `rework_front` vers Ali sur corrections d'interface ; la conception d'Ali reste manuelle). Pour le scope `fullstack`, Bamse ne démarre que quand la section frontend d'Ali est `TERMINÉ`. Les étapes éligibles ensemble partent en parallèle (bornées par `max_parallel_agents`), convergence journalisée, échec isolé. Les serveurs (`yarn dev`) vivent hors des agents via `services.py` (`start/stop/status/logs`) : les agents utilisent l'URL sans jamais la gérer. `tunda` affiche les agents requis par la configuration. Le reste du flux est prescrit par scope mais orchestré par l'humain. Il refuse les rapports incomplets (contrat `task_id` + `agent` + `status` + `completed_at`, voir `docs/reports.md`), empêche les doubles déclenchements et applique un timeout. `tunda` signale les rapports non conformes sans bloquer. Les retours automatiques existent pour les corrections ; l'acceptation finale reste humaine.
 
 Limites connues : permissions en mode headless, fichiers créés hors projet (Bamse doit travailler dans le projet), sessions longues interrompues.
 

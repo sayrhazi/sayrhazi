@@ -21,6 +21,7 @@ output:
     - problemes avec gravite
     - limites
     - verdict
+    - next_agents (uniquement si CORRECTIONS NECESSAIRES : build-front|build-back|architect)
   verdicts:
     - VALIDÉ
     - VALIDÉ AVEC RÉSERVES
@@ -31,3 +32,4 @@ permissions:
 rules:
   - aucun rendu affirme sans navigateur reel ou capture
   - verdict À COMPLÉTER si observation impossible
+  - declare le destinataire des corrections (next_agents) quand il les demande

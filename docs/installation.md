@@ -56,6 +56,27 @@ profil à sourcer.
 **identiquement sur Windows (PowerShell) et Linux (bash)**, sans profil à
 sourcer. Le binaire `sayrhazi` n'a aucune dépendance au profil de terminal.
 
+## Machine de développement du noyau vs machines npm
+
+Sur la machine où le noyau est développé (`SAYRHAZI_HOME` défini et
+`<dépôt>\bin` en tête du PATH), le **dépôt est canonique** : `sayrhazi`
+exécute le noyau du dépôt en PowerShell (fonction de profil) comme en CMD
+(`bin\sayrhazi.cmd`) — `--version` affiche donc la version du dépôt. Sans
+`SAYRHAZI_HOME`, repli sur le shim npm installé.
+
+`sayrhazi upgrade` ne confond jamais les deux : il lit la version du
+**package npm installé** (`npm root -g`) et la dernière version du
+**registre npm**, et ne propose rien si l'installé est déjà à jour (aucun
+downgrade vers une version inférieure au dépôt).
+
+Sur une autre machine, `sayrhazi` est le package npm publié : `sayrhazi
+upgrade` pour le noyau, puis `sayrhazi update` par projet.
+
+Règle de bac à sable : un projet dédié (ex. `Task`) suit le canal dépôt
+pendant le développement ; les autres projets suivent le canal npm publié.
+Ne pas alterner les canaux sur un même projet : un noyau plus ancien ne doit
+pas réécrire des fiches produites par un noyau plus récent.
+
 ## Dashboard web
 
 Le dashboard web (serveur unifié `sayrhazi-serveur.py`, dans le noyau installé)

@@ -1,0 +1,7 @@
+id: qa-accessibility
+name: QA accessibilite
+domain: qa
+description: Verifie clavier, focus, noms accessibles, contrastes mesures, zoom et mouvement reduit sur le rendu reel.
+agents: [qa]
+activation: explicite
+budget_lines: 100

@@ -7,19 +7,20 @@ Structure :
   status: EN COURS
 
   ## Étape frontend - Ali
-  agent: frontend
+  agent: build-front
   stage_status: TERMINÉ
   completed_at: "2026-10-21T10:00:00Z"
   summary: ...
 
   ## Étape backend - Bamse
-  agent: backend
+  agent: build-back
   stage_status: EN COURS
   completed_at: "2026-10-21T11:00:00Z"
   summary: ...
 
 Règle : chaque agent ne met à jour que sa propre section. L'autre section
 reste intacte. Les en-têtes (task_id, scope, status) sont partagés.
+Les valeurs `agent: frontend|backend` restent lues pour les anciens rapports.
 Stdlib uniquement.
 """
 from __future__ import annotations
@@ -27,8 +28,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-SECTION_HEADER_RE = re.compile(r"^## Étape (frontend|backend) - (Ali|Bamse)$")
-SECTION_AGENT = {"frontend": "frontend", "backend": "backend"}
+# En-tête de section : le nom d'affichage est libre (configurable par projet).
+SECTION_HEADER_RE = re.compile(r"^## Étape (frontend|backend)(?:\s*-\s*.+)?$")
+SECTION_AGENT = {"frontend": "build-front", "backend": "build-back"}
+LEGACY_SECTION_AGENTS = {"frontend": ("build-front", "frontend"),
+                         "backend": ("build-back", "backend")}
+SECTION_STATUSES = ("EN COURS", "TERMINÉ", "BLOQUÉ")
 VALID_SECTIONS = ("frontend", "backend")
 
 
@@ -74,8 +79,14 @@ def write_fullstack(
     path: Path,
     headers: dict,
     sections: dict[str, list[str]],
+    titles: dict[str, str] | None = None,
 ) -> None:
-    """Écrit fullstack.txt en reconstruisant entièrement depuis headers + sections."""
+    """Écrit fullstack.txt en reconstruisant entièrement depuis headers + sections.
+
+    `titles` conserve les en-têtes de section existants (noms d'affichage
+    configurables) ; absent, le libellé par défaut est écrit.
+    """
+    titles = titles or {}
     lines: list[str] = []
     for key in ("task_id", "scope", "status"):
         if key in headers:
@@ -85,8 +96,8 @@ def write_fullstack(
             lines.append(f"{key}: {value}")
     lines.append("")
     for section in VALID_SECTIONS:
-        agent_name = "Ali" if section == "frontend" else "Bamse"
-        lines.append(f"## Étape {section} - {agent_name}")
+        default = f"## Étape {section} - {'Ali' if section == 'frontend' else 'Bamse'}"
+        lines.append(titles.get(section) or default)
         lines.extend(sections.get(section, []))
         lines.append("")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -104,9 +115,17 @@ def update_section(
     """
     if section not in VALID_SECTIONS:
         raise FullstackError(f"section inconnue : {section}")
+    titles: dict[str, str] = {}
+    try:
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = SECTION_HEADER_RE.match(raw.strip())
+            if match:
+                titles[match.group(1)] = raw.strip()
+    except OSError:
+        pass
     headers, sections = read_fullstack(path)
     sections[section] = list(new_lines)
-    write_fullstack(path, headers, sections)
+    write_fullstack(path, headers, sections, titles)
     return headers, sections
 
 
@@ -121,10 +140,22 @@ def validate_fullstack(headers: dict, sections: dict[str, list[str]]) -> list[st
         errors.append(f"scope doit valoir 'fullstack' (reçu : {scope!r})")
     for name in VALID_SECTIONS:
         lines = sections.get(name, [])
-        if not any(l.strip().startswith("agent:") for l in lines):
+        agent_line = next((l.strip() for l in lines if l.strip().startswith("agent:")), None)
+        if agent_line is None:
             errors.append(f"section {name} : champ 'agent' manquant")
-        if not any(l.strip().startswith("stage_status:") for l in lines):
+        else:
+            value = agent_line.split(":", 1)[1].strip().strip('"').strip("'")
+            if value not in LEGACY_SECTION_AGENTS[name]:
+                errors.append(f"section {name} : agent `{value}` inconnu "
+                              f"(attendu : {list(LEGACY_SECTION_AGENTS[name])})")
+        status_line = next((l.strip() for l in lines if l.strip().startswith("stage_status:")), None)
+        if status_line is None:
             errors.append(f"section {name} : champ 'stage_status' manquant")
+        else:
+            value = status_line.split(":", 1)[1].strip().strip('"').strip("'")
+            if value not in SECTION_STATUSES:
+                errors.append(f"section {name} : stage_status `{value}` inconnu "
+                              f"(attendu : {list(SECTION_STATUSES)})")
     return errors
 
 

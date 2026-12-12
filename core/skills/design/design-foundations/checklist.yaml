@@ -1,0 +1,21 @@
+items:
+  - id: tokens-sources
+    label: Chaque token renvoie a une source (reference visitee ou contrainte du projet).
+    verifier: [build-front, qa]
+    required: true
+  - id: contrastes-calcules
+    label: Ratios de contraste calcules pour texte et composants, dans les deux themes.
+    verifier: [build-front, qa]
+    required: true
+  - id: echelles-respectees
+    label: Aucune valeur hors echelle (taille, espacement, rayon).
+    verifier: [build-front]
+    required: true
+  - id: etats-interactifs
+    label: Survol, focus visible, actif, desactive, chargement, vide et erreur prevus.
+    verifier: [build-front, qa]
+    required: true
+  - id: points-de-rupture
+    label: Points de rupture declares avec ce qui change a chacun.
+    verifier: [build-front]
+    required: false

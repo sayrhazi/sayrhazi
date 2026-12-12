@@ -1,0 +1,21 @@
+items:
+  - id: hierarchie
+    label: Trois niveaux au plus, une action principale par zone.
+    verifier: [build-front]
+    required: true
+  - id: etats-donnees
+    label: Chargement, vide, erreur et partiel couverts (tableaux et indicateurs).
+    verifier: [build-front, qa]
+    required: true
+  - id: responsive-dashboard
+    label: Navigation repliee et tableaux sans debordement sous le seuil declare.
+    verifier: [build-front, qa]
+    required: true
+  - id: accessibilite-dashboard
+    label: Focus visible, clavier, contrastes et pas d'information par la seule couleur.
+    verifier: [build-front, qa]
+    required: false
+  - id: dates-format
+    label: Dates AAAA-MM-JJ echangees, JJ-MM-AAAA affichees, comparees en composantes calendaires.
+    verifier: [build-front, qa]
+    required: true

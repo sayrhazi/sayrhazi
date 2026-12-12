@@ -1,0 +1,7 @@
+id: threat-model
+name: Modelisation des menaces
+domain: security
+description: Identifie actifs, acteurs, surfaces et menaces avant implementation, avec des mitigations verifiables.
+agents: [security]
+activation: explicite
+budget_lines: 100

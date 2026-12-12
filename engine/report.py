@@ -17,26 +17,34 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-ROLES = ("architect", "build-front", "build-back", "frontend", "backend", "reviewer", "security", "qa")
+# Rôles canoniques. `frontend`/`backend` sont des alias de lecture (ROLE_ALIASES).
+ROLES = ("architect", "build-front", "build-back", "reviewer", "security", "qa")
 
 TASK_STATUSES = ("À IMPLÉMENTER", "INFORMATIF", "EN COURS", "TERMINÉ", "BLOQUÉ", "VALIDÉ")
 
 ROLE_STATUSES: dict[str, tuple[str, ...]] = {
     # plan.txt (Lawibrahim)
     "architect": ("À IMPLÉMENTER", "INFORMATIF", "VALIDÉ"),
-    # frontend.txt (Ali)
-    "build-front": ("PROPOSÉ", "VALIDÉ"),
+    # frontend.txt (Ali) : avancement de l'étape, pas un verdict qualité
+    "build-front": ("EN COURS", "TERMINÉ", "BLOQUÉ"),
     # backend.txt (Bamse)
     "build-back": ("EN COURS", "TERMINÉ", "BLOQUÉ"),
     # review.txt (Hadji), security.txt (Hifadhui)
     "reviewer": ("VALIDÉ", "VALIDÉ AVEC RÉSERVES", "CORRECTIONS NÉCESSAIRES"),
     "security": ("VALIDÉ", "VALIDÉ AVEC RÉSERVES", "CORRECTIONS NÉCESSAIRES"),
-    # qa.txt (Zawadi)
+    # qa.txt (Zawadi) : seule autorité du verdict QA
     "qa": ("VALIDÉ", "VALIDÉ AVEC RÉSERVES", "CORRECTIONS NÉCESSAIRES", "À COMPLÉTER"),
-    # frontend.txt (Ali)
-    "frontend": ("EN COURS", "TERMINÉ", "BLOQUÉ"),
-    # backend.txt (Bamse)
-    "backend": ("EN COURS", "TERMINÉ", "BLOQUÉ"),
+}
+
+# Compatibilité de lecture des anciens rapports (jamais émis par les fiches
+# actuelles) : l'ancien couple `build-front` + `PROPOSÉ|VALIDÉ` reste accepté.
+LEGACY_ROLE_STATUSES: dict[str, tuple[str, ...]] = {
+    "build-front": ("PROPOSÉ", "VALIDÉ"),
+}
+
+# Auto-évaluation d'Ali (champ `verdict`) : distincte du verdict QA de Zawadi.
+ROLE_VERDICTS: dict[str, tuple[str, ...]] = {
+    "build-front": ("PROPOSÉ", "CONFORME"),
 }
 
 REQUIRED_REPORT_FIELDS = ("task_id", "agent", "status", "completed_at", "summary")
@@ -68,6 +76,8 @@ ROLE_ALIASES: dict[str, str] = {
     "builder-back": "build-back",
     "designer": "build-front",
     "builder": "build-back",
+    "frontend": "build-front",
+    "backend": "build-back",
 }
 
 
@@ -193,11 +203,22 @@ def validate_report(data: dict) -> list[str]:
     if agent and agent not in ROLES:
         errors.append(f"agent `{data.get('agent')}` inconnu (attendu : {list(ROLES)})")
     status = data.get("status")
-    if status and agent in ROLES and normalize_status(status) not in ROLE_STATUSES[agent]:
-        errors.append(
-            f"status `{status}` non autorise pour {agent} "
-            f"(attendu : {list(ROLE_STATUSES[agent])})"
-        )
+    if status and agent in ROLES:
+        allowed = ROLE_STATUSES[agent] + LEGACY_ROLE_STATUSES.get(agent, ())
+        if normalize_status(status) not in allowed:
+            errors.append(
+                f"status `{status}` non autorise pour {agent} "
+                f"(attendu : {list(allowed)})"
+            )
+    verdict = data.get("verdict")
+    if verdict is not None and agent in ROLES:
+        if agent not in ROLE_VERDICTS:
+            errors.append(f"verdict `{verdict}` non supporte pour {agent}")
+        elif normalize_status(verdict) not in ROLE_VERDICTS[agent]:
+            errors.append(
+                f"verdict `{verdict}` non autorise pour {agent} "
+                f"(attendu : {list(ROLE_VERDICTS[agent])})"
+            )
     completed = data.get("completed_at")
     if completed and not _parse_moment(completed):
         errors.append(f"completed_at `{completed}` non ISO 8601")
@@ -280,9 +301,11 @@ def check_transition(
     errors: list[str] = []
     if str(data.get("task_id", "")).strip() != expected_task_id:
         errors.append(f"task_id `{data.get('task_id')}` != tache active {expected_task_id} (point 3)")
-    if str(data.get("agent", "")).strip().lower() != expected_agent:
+    expected = normalize_role(expected_agent)
+    if normalize_role(data.get("agent", "")) != expected:
         errors.append(f"agent `{data.get('agent')}` != role attendu {expected_agent} (point 5)")
-    allowed = allowed_statuses or ROLE_STATUSES.get(expected_agent, ())
+    allowed = allowed_statuses or (
+        ROLE_STATUSES.get(expected, ()) + LEGACY_ROLE_STATUSES.get(expected, ()))
     if normalize_status(data.get("status", "")) not in [normalize_status(s) for s in allowed]:
         errors.append(f"status `{data.get('status')}` non autorise pour cette transition (point 4)")
     if output_text is not None and expected_task_id not in output_text:

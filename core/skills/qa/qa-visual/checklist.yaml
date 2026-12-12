@@ -1,0 +1,17 @@
+items:
+  - id: observation-reelle
+    label: Chaque ecran annonce a ete reellement observe (navigateur ou capture fournie).
+    verifier: [qa]
+    required: true
+  - id: preuves-reproductibles
+    label: Etapes, URL, largeur, theme et captures pour chaque probleme.
+    verifier: [qa]
+    required: true
+  - id: verdict-coherent
+    label: Le verdict decoule des observations ; A COMPLETER si le rendu n'est pas observable.
+    verifier: [qa]
+    required: true
+  - id: responsive-themes
+    label: Largeurs et themes declares couverts.
+    verifier: [qa]
+    required: false

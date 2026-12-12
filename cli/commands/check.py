@@ -336,6 +336,36 @@ def main() -> int:
                 for sid, agent, state in summarize_agents(wdata, conditions):
                     print(f"  {sid} -> {agent} : {state}")
 
+    # 12. skills (D1) : informatif seulement, jamais bloquant
+    try:
+        from skill_registry import (checklist_notes, config_from_text, load_catalog, plan_skills,
+                            project_type_from_text, suggested_skills, summary_lines)
+        catalog, skill_notes = load_catalog(opencode / "skills")
+        plan_file = opencode / "resume" / "plan.txt"
+        plan_ids = (plan_skills(plan_file.read_text(encoding="utf-8", errors="replace"))
+                    if plan_file.is_file() else [])
+        cfg_text = (config.read_text(encoding="utf-8", errors="replace")
+                    if config.is_file() else "")
+        cfg_skills = config_from_text(cfg_text)
+        for note in skill_notes:
+            warn(note)
+        lines = summary_lines(catalog, cfg_skills, plan_ids)
+        if lines:
+            print("  skills :")
+            for line in lines:
+                print(line)
+        elif catalog:
+            ok(f"skills : catalogue {len(catalog)} skill(s), aucune active")
+        ptype = project_type_from_text(cfg_text)
+        suggested = suggested_skills(ptype, catalog)
+        if suggested:
+            print(f"  suggestion (project.type={ptype}, jamais chargee automatiquement) : "
+                  + ", ".join(suggested))
+        for note in checklist_notes(opencode, catalog, cfg_skills, plan_ids):
+            warn(note)
+    except ImportError:
+        pass
+
     # 7. version installee vs noyau (invitation seulement, jamais bloquant)
     installed = _read_workflow_version(config) if config.is_file() else None
     latest = _read_workflow_version(_core_template())

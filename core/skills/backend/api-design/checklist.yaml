@@ -1,0 +1,21 @@
+items:
+  - id: contrats-routes
+    label: Chaque route a methode, acces, requete, reponse et erreurs documentes.
+    verifier: [build-back, reviewer]
+    required: true
+  - id: statuts-justes
+    label: Statuts HTTP justes (201, 204, 400, 401, 403, 404, 409, 5xx generique).
+    verifier: [build-back, reviewer]
+    required: true
+  - id: listes-bornees
+    label: Pagination, tri et filtres bornes et documentes.
+    verifier: [build-back]
+    required: false
+  - id: autorisation-par-ressource
+    label: Autorisation verifiee par ressource, jamais deduite d'un id fourni.
+    verifier: [build-back, security]
+    required: true
+  - id: dates-calendaires
+    label: Dates seules AAAA-MM-JJ validees en jour reel, regle passe/futur du contrat appliquee.
+    verifier: [build-back]
+    required: true

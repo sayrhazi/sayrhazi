@@ -1,0 +1,17 @@
+items:
+  - id: frontieres-verifiees
+    label: Frontieres de couche verifiees sur un chemin complet de fonctionnalite.
+    verifier: [reviewer]
+    required: true
+  - id: dette-classee
+    label: Dette introduite classee avec consequence concrete.
+    verifier: [reviewer]
+    required: true
+  - id: recommandation-minimale
+    label: Option de correction la plus petite proposee, sans reecrire le code.
+    verifier: [reviewer]
+    required: false
+  - id: decision-tracee
+    label: Decision structurante tracee dans le plan.
+    verifier: [reviewer, architect]
+    required: false

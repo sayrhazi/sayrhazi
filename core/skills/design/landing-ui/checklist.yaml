@@ -1,0 +1,17 @@
+items:
+  - id: objectif-unique
+    label: Une offre, une audience, une action principale repetee.
+    verifier: [build-front]
+    required: true
+  - id: preuves-ou-placeholders
+    label: Chaque affirmation a une preuve reelle ou un placeholder marque.
+    verifier: [build-front, qa]
+    required: true
+  - id: mobile-lisible
+    label: Action principale visible tot en mobile, menu accessible.
+    verifier: [build-front, qa]
+    required: true
+  - id: liens-et-etats
+    label: Aucun lien mort ; survol, focus et actif presents.
+    verifier: [build-front, qa]
+    required: false

@@ -1,0 +1,7 @@
+id: qa-visual
+name: QA visuelle
+domain: qa
+description: Observe le rendu reel - parcours, responsive, themes, etats - et rend un verdict reproductible, jamais deduit du code.
+agents: [qa]
+activation: explicite
+budget_lines: 110

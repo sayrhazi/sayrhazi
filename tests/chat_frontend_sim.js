@@ -118,7 +118,7 @@ function makeEl(tag) {
     },
     setAttribute() {},
     getAttribute() { return null; },
-    focus() {},
+    focus() { el._focused = true; },
     contains(other) {
       const all = collectTree(el, () => true);
       return all.indexOf(other) >= 0;
@@ -172,6 +172,9 @@ const usageRingTextEl = makeEl("span");
 const usageTokensEl = makeEl("span");
 const usageRingFgEl = makeEl("circle");
 usageRingFgEl.classList.add("chat-usage-ring-fg");
+const btnWatcherStartEl = makeEl("button");
+const btnWatcherStopEl = makeEl("button");
+const watcherControlStatusEl = makeEl("span");
 usageRingEl.querySelector = (sel) => sel === ".chat-usage-ring-fg" ? usageRingFgEl : null;
 const elements = {
   "chat-session-list": listEl,
@@ -200,6 +203,9 @@ const elements = {
   "chat-usage-ring": usageRingEl,
   "chat-usage-ring-text": usageRingTextEl,
   "chat-usage-tokens": usageTokensEl,
+  "btn-watcher-start": btnWatcherStartEl,
+  "btn-watcher-stop": btnWatcherStopEl,
+  "watcher-control-status": watcherControlStatusEl,
   // Floating model tooltip : créé à la volée par ensureFloatTooltip()
   // (via document.body.appendChild), reconnue via id.
   // Not registered here (the mock document tree tracks them through createElement)
@@ -1149,6 +1155,42 @@ function resetChatState() {
   ctx.handleSessionEvent({ type: "session.status", properties: { sessionID: "ses_a", status: { type: "busy" } } });
   check("un nouveau run rallume l'indicateur",
     vm.runInContext("runningSessions['ses_a']", ctx), "busy");
+  vm.runInContext("rememberSessionAgent('ses_a', 'ali.md')", ctx);
+  check("agent manuel en cours pour la sidebar",
+    vm.runInContext("Array.from(manualRunningAgents()).join(',')", ctx), "ali.md");
+  ctx.handleSessionEvent({ type: "session.status", properties: { sessionID: "ses_a", status: { type: "idle" } } });
+  check("agent manuel retiré à la fin du run",
+    vm.runInContext("Array.from(manualRunningAgents()).join(',')", ctx), "");
+  resetChatState();
+  inputEl._focused = false;
+  await ctx.loadSessionMessages("ses_b");
+  check("focus saisie après ouverture d'une session", inputEl._focused, true);
+  // Le rAF de fin de chargement est annulé dès l'envoi du message.
+  let rafCb = null, rafCancelled = false;
+  ctx.requestAnimationFrame = (cb) => { rafCb = cb; return 42; };
+  ctx.cancelAnimationFrame = () => { rafCancelled = true; };
+  inputEl._focused = false;
+  ctx.focusChatInputAfterOpen();
+  check("focus rAF pas encore appliqué", inputEl._focused, false);
+  ctx.cancelChatInputFocus();
+  check("rAF annulé à l'envoi", rafCancelled, true);
+  if (rafCb) rafCb();
+  check("rAF annulé ne focalise plus", inputEl._focused, false);
+  ctx.focusChatInputAfterOpen();
+  if (rafCb) rafCb();
+  check("rAF de chargement focalise", inputEl._focused, true);
+  // Arrêt watcher : les deux boutons sont désactivés, spinner sur Arrêt…
+  vm.runInContext("watcherRunning = true; watcherBusy = 'stop'; updateWatcherUI();", ctx);
+  check("arrêt watcher : démarrer désactivé", btnWatcherStartEl.disabled, true);
+  check("arrêt watcher : arrêter désactivé", btnWatcherStopEl.disabled, true);
+  check("arrêt watcher : spinner visible", btnWatcherStopEl.innerHTML.includes("watcher-spinner"), true);
+  check("arrêt watcher : statut arrêt", watcherControlStatusEl.textContent, "arrêt…");
+  vm.runInContext("watcherRunning = false; watcherBusy = ''; updateWatcherUI();", ctx);
+  check("watcher arrêté : démarrer actif", btnWatcherStartEl.disabled, false);
+  check("watcher arrêté : arrêter désactivé", btnWatcherStopEl.disabled, true);
+  check("watcher arrêté : libellés restaurés", btnWatcherStopEl.innerHTML, "Arrêter le watcher");
+  delete ctx.requestAnimationFrame;
+  delete ctx.cancelAnimationFrame;
   statusPayload = null;
 
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");

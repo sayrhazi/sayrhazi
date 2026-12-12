@@ -57,6 +57,45 @@ class TestIntegration(unittest.TestCase):
             install_project(project, ROOT)
             self.assertTrue((project / ".opencode" / "state").is_dir())
 
+    def test_skills_manifeste_et_mise_a_jour(self):
+        from skill_registry import install_skills
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            install_project(project, ROOT)
+            skills_root = project / ".opencode" / "skills"
+            target = skills_root / "design" / "design-foundations" / "instructions.md"
+            self.assertTrue(target.is_file(), target)
+            self.assertTrue((skills_root / ".sayrhazi-managed.yaml").is_file())
+            # skill geree : rafraichie depuis le noyau
+            target.write_text("personnalise\n", encoding="utf-8")
+            install_project(project, ROOT)
+            self.assertNotEqual(target.read_text(encoding="utf-8"), "personnalise\n")
+            # skill locale : jamais touchee
+            local = skills_root / "local" / "ma-skill"
+            local.mkdir(parents=True)
+            (local / "skill.yaml").write_text("id: ma-skill\n", encoding="utf-8")
+            install_project(project, ROOT)
+            self.assertTrue((local / "skill.yaml").is_file())
+            # copie non geree du meme id : deplacee sous local/, jamais supprimee
+            fresh = project / "fresh"
+            fresh.mkdir()
+            copy = fresh / ".opencode" / "skills" / "design" / "design-foundations"
+            copy.mkdir(parents=True)
+            (copy / "skill.yaml").write_text("id: design-foundations\n", encoding="utf-8")
+            messages = install_skills(ROOT, fresh)
+            moved = list((fresh / ".opencode" / "skills" / "local")
+                         .glob("design-foundations*/skill.yaml"))
+            self.assertTrue(moved, "copie locale attendue sous local/")
+            self.assertEqual(moved[0].read_text(encoding="utf-8"), "id: design-foundations\n")
+            self.assertIn("name: Fondations visuelles",
+                          (copy / "skill.yaml").read_text(encoding="utf-8"))
+            self.assertTrue(any("deplacee" in m for m in messages), messages)
+            # skill geree absente du noyau : conservee et signalee
+            fake_core = project / "fake-core"
+            fake_core.mkdir()
+            messages = install_skills(fake_core, project)
+            self.assertTrue(any("conservee" in m for m in messages), messages)
+
     def test_backup_dir_et_destination(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)

@@ -1,3 +1,12 @@
+## 0.18.0 - 2026-12-09
+
+- Contrats durcis : Ali possède le frontend (création et modification), Bamse le backend, frontière de couche (`modify-frontend`) ; identité canonique unique par rapport (`build-front`/`build-back`, alias de lecture pour les anciens rapports), un seul bloc machine, statuts d’avancement séparés de l’auto-évaluation (`CONFORME` pour Ali, `VALIDÉ` réservé aux verdicts des rôles de contrôle), étapes `build-back`/`build-front`, rework frontal et sections fullstack canoniques (en-têtes tolérants aux noms d’affichage).
+- Skills Sayrhazi : contrat, catalogue et résolution explicite (`plan.txt`/`skills.enabled`, `disabled` absolu, `requires`/`conflicts`, suggestions par type), 20 skills couvrant les six agents avec checklists partagées (autorité QA, péremption par `task_id`, `KO` obligatoire bloquant `TERMINÉ`), commande `sayrhazi skills`, manifeste et mise à jour non destructive (`local/` préservé, copies non gérées déplacées jamais supprimées).
+- Watcher : déclenchement fullstack complet (deux sections `TERMINÉ` = `backend.txt TERMINÉ`), rework routé par propriétaire (`next_agents`) avec garde anti-boucle persistante (3 vacations stériles puis escalade), timeout d’appel tuant l’arbre de processus (`session.call_timeout`, défaut 7200 s), arrêt dashboard réellement interrompant les agents, durées `XhYmZs`.
+- Dashboard : balayage `--success` sur le lien d’un agent manuel en cours, focus automatique de la saisie après chargement (annulé à l’envoi), boutons watcher avec spinner et désactivation pendant les transitions, paramètres d’outils `[limit=…, offset=…]`.
+- Installation/upgrade : npm résolu sous Windows via `cmd /c` (corrige « npm introuvable »), invite `[O/N]`, version courante = paquet npm installé (jamais le dépôt, aucun downgrade). Sur la machine de développement du noyau, `SAYRHAZI_HOME` + `bin/` en tête du PATH rendent le dépôt canonique en PowerShell comme en CMD ; ailleurs, repli sur le shim npm.
+- Dates dans les skills : `AAAA-MM-JJ` en échange/stockage, `JJ-MM-AAAA` par défaut à l’affichage, comparaisons en composantes calendaires sûres pour les fuseaux, sondes QA isolées et nettoyées ou déclarées.
+
 ## 0.17.5 - 2026-12-07
 
 - Chat : les appels `Task` affichent le sous-agent en direct (outil en cours, position X/N, nombre d'outils et durée), le compte étant relu dans l'historique de la session enfant et complété par un flux SSE dédié ; un clic ouvre sa transcription, avec navigation ←/→ entre sous-agents, retour à la discussion parente et zone de saisie masquée.

@@ -1,7 +1,7 @@
 id: ali
 name: Ali
 role: build-front
-description: Interface frontend et maquette UI/UX
+description: Interface frontend, maquette UI/UX et implementation frontend
 mode: primary
 # Choisissez votre modèle dans .opencode/models.yaml (ex. opencode/big-pickle)
 model: opencode/big-pickle

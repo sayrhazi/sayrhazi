@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_sync import read_model, write_model, sync_home_opencode
 from gitignore import ensure_gitignore
+from skill_registry import install_skills
 
 VERSION_RE = re.compile(r'^\s*version:\s*"([^"]+)"\s*(#.*)?$', re.MULTILINE)
 TOP_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):")
@@ -264,6 +265,13 @@ def main() -> int:
     if models_registry.is_file() and not (opencode / "models.yaml").is_file():
         shutil.copy2(models_registry, opencode / "models.yaml")
         updated += 1
+
+    # Skills du noyau : copiees si absentes, jamais ecrasees (les skills du
+    # projet vivent dans .opencode/skills/local/).
+    skills_installed = install_skills(core, root)
+    if skills_installed:
+        print("  + skills " + ", ".join(skills_installed))
+        updated += len(skills_installed)
 
     # Nettoyage des anciens fichiers runtime/dashboard copies par les versions
     # precedentes (migration vers noyau installe). Prudent : uniquement les

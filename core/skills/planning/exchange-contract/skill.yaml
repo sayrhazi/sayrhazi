@@ -1,0 +1,8 @@
+id: exchange-contract
+name: Contrat d'echange
+domain: planning
+description: Ecrit le contrat frontend/backend d'un fullstack - routes, payloads, reponses, erreurs, auth - avant tout code.
+agents: [architect]
+activation: explicite
+requires: [plan-contract]
+budget_lines: 100

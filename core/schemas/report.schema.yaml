@@ -4,17 +4,22 @@
 # comme horodatage est refusé (confusion avec workflow.version).
 # Statuts par rôle (vérifiés par engine/report.py, espaces et underscores acceptés) :
 # architect (plan.txt) : À IMPLÉMENTER, INFORMATIF, VALIDÉ
-# build-front (frontend.txt) : PROPOSÉ, VALIDÉ
+# build-front (frontend.txt) : EN COURS, TERMINÉ, BLOQUÉ + verdict PROPOSÉ, CONFORME
 # build-back (backend.txt) : EN COURS, TERMINÉ, BLOQUÉ
 # reviewer/security (review.txt, security.txt) : VALIDÉ, VALIDÉ AVEC RÉSERVES, CORRECTIONS NÉCESSAIRES
 # qa (qa.txt) : VALIDÉ, VALIDÉ AVEC RÉSERVES, CORRECTIONS NÉCESSAIRES, À COMPLÉTER
 # TERMINÉ décrit l'achèvement du travail, VALIDÉ décrit un verdict : ne pas les mélanger.
+# Ali auto-évalue sa conception (`verdict`) ; seule Zawadi émet le verdict QA.
+# Les anciens rapports (`agent: frontend|backend`, statuts PROPOSÉ/VALIDÉ d'Ali)
+# restent lisibles via les alias de engine/report.py, jamais réécrits.
 report:
   required: [task_id, agent, status, completed_at, summary]
   fields:
     task_id: {type: string, stable: true}
     agent: {type: role}
-    status: {enum: [À IMPLÉMENTER, INFORMATIF, EN COURS, TERMINÉ, BLOQUÉ, PROPOSÉ, VALIDÉ, VALIDÉ AVEC RÉSERVES, VALIDÉ_AVEC_RÉSERVES, CORRECTIONS NÉCESSAIRES, CORRECTIONS_NÉCESSAIRES, À COMPLÉTER]}
+    status: {enum: [À IMPLÉMENTER, INFORMATIF, EN COURS, TERMINÉ, BLOQUÉ, PROPOSÉ, CONFORME, VALIDÉ, VALIDÉ AVEC RÉSERVES, VALIDÉ_AVEC_RÉSERVES, CORRECTIONS NÉCESSAIRES, CORRECTIONS_NÉCESSAIRES, À COMPLÉTER]}
+    verdict: {enum: [PROPOSÉ, CONFORME], optional: true}
     completed_at: {type: datetime}
     summary: {type: string}
+    checklist: {type: mapping, optional: true, description: "points des skills actives -> OK | KO | N/A"}
     next_agents: {type: list, items: role, optional: true}

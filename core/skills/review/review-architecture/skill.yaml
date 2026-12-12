@@ -1,0 +1,7 @@
+id: review-architecture
+name: Review d'architecture
+domain: review
+description: Juge les frontieres de couche, le couplage et la dette introduite par un diff, avec des recommandations priorisees.
+agents: [reviewer]
+activation: explicite
+budget_lines: 90

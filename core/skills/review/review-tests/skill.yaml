@@ -1,0 +1,7 @@
+id: review-tests
+name: Review des tests
+domain: review
+description: Juge la valeur des tests d'une livraison - un test par bug, assertions reelles, pas de tautologie ni de flaky.
+agents: [reviewer]
+activation: explicite
+budget_lines: 90

@@ -1,0 +1,7 @@
+id: intake-spec
+name: Cadrage du besoin
+domain: planning
+description: Transforme une demande floue en cahier des charges exploitable - perimetre, hors-perimetre, contraintes, criteres.
+agents: [architect]
+activation: explicite
+budget_lines: 100

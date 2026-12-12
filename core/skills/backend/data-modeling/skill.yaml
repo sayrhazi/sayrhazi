@@ -1,0 +1,7 @@
+id: data-modeling
+name: Modelisation de donnees
+domain: backend
+description: Modelise tables, relations, contraintes et index, avec des migrations reversibles et testees.
+agents: [build-back]
+activation: explicite
+budget_lines: 100

@@ -1,0 +1,17 @@
+items:
+  - id: diff-reel-lu
+    label: Le diff effectif a ete lu, pas seulement les rapports.
+    verifier: [reviewer]
+    required: true
+  - id: problemes-preuves
+    label: Chaque probleme a fichier:ligne, scenario et impact.
+    verifier: [reviewer]
+    required: true
+  - id: pas-de-duplication
+    label: Aucun verdict securite ni visuel rendu a la place de Hifadhui ou Zawadi.
+    verifier: [reviewer]
+    required: true
+  - id: destinataire-corrections
+    label: Corrections attribuees au proprietaire (frontend Ali, backend Bamse, contrat Lawibrahim).
+    verifier: [reviewer]
+    required: false

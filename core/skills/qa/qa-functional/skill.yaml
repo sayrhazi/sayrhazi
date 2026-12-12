@@ -1,0 +1,7 @@
+id: qa-functional
+name: QA fonctionnelle
+domain: qa
+description: Rejoue les parcours utilisateur reels avec donnees et cas limites, et prouve chaque observation.
+agents: [qa]
+activation: explicite
+budget_lines: 100

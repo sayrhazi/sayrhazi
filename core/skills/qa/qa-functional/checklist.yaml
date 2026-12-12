@@ -1,0 +1,25 @@
+items:
+  - id: parcours-executes
+    label: Chaque parcours annonce a ete reellement execute.
+    verifier: [qa]
+    required: true
+  - id: cas-negatifs
+    label: Cas negatifs et limites couverts (vide, erreur, role, autre utilisateur).
+    verifier: [qa]
+    required: true
+  - id: persistance-verifiee
+    label: Persistance verifiee apres rechargement ou reconnexion.
+    verifier: [qa]
+    required: false
+  - id: preuves-reproduction
+    label: Etapes de reproduction pour chaque probleme declare.
+    verifier: [qa]
+    required: true
+  - id: sondes-isolees
+    label: Sondes isolees et prefixees, nettoyees ou declarees restantes.
+    verifier: [qa]
+    required: true
+  - id: dates-limites
+    label: Bornes de dates testees (hier/aujourd'hui/demain, jour invalide, fuseaux) si champs date.
+    verifier: [qa]
+    required: false

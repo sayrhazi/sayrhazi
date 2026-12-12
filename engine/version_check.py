@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -59,10 +60,25 @@ def _parse_version(v: str) -> tuple[int, int, int]:
     return (parts[0], parts[1], parts[2])
 
 
+def _npm_argv(*args: str) -> list[str]:
+    """Commande npm executable selon l'OS (Windows : npm est un shim .cmd).
+
+    `subprocess.run(["npm", ...])` echoue sous Windows (FileNotFoundError)
+    car CreateProcess ne resout ni l'extensionless shim ni les .cmd/.bat.
+    On passe donc par `cmd /c <npm.cmd> ...` ; ailleurs, lance directe.
+    """
+    npm = shutil.which("npm")
+    if not npm:
+        raise FileNotFoundError("npm introuvable dans le PATH")
+    if os.name == "nt":
+        return ["cmd", "/c", npm, *args]
+    return [npm, *args]
+
+
 def _fetch_latest() -> Optional[str]:
     try:
         result = subprocess.run(
-            ["npm", "view", "sayrhazi", "version"],
+            _npm_argv("view", "sayrhazi", "version"),
             capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
         )
         if result.returncode == 0:
@@ -84,6 +100,13 @@ def _fetch_latest() -> Optional[str]:
     except Exception:
         pass
     return None
+
+
+def is_up_to_date(current: Optional[str], latest: Optional[str]) -> bool:
+    """True si la version installee est deja la derniere publiee (ou plus recente)."""
+    if not current or not latest:
+        return False
+    return _parse_version(current) >= _parse_version(latest)
 
 
 def latest_version(force: bool = False) -> Optional[str]:

@@ -11,7 +11,7 @@ transitions:
     to: build-front
     auto: false
   - from: frontend.txt
-    status: VALIDÉ
+    status: TERMINÉ
     to: build-back
     auto: false
   - from: backend.txt
@@ -32,3 +32,7 @@ transitions:
     status: CORRECTIONS NÉCESSAIRES
     to: build-back
     auto: false
+  - from: qa.txt
+    status: CORRECTIONS NÉCESSAIRES
+    to: build-front
+    auto: true

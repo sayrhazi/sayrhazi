@@ -1,0 +1,13 @@
+items:
+  - id: actifs-identifies
+    label: Actifs sensibles et actions critiques identifies.
+    verifier: [security]
+    required: true
+  - id: menaces-concretes
+    label: Chaque menace prioritaire a acteur, chemin concret et impact.
+    verifier: [security]
+    required: true
+  - id: mitigations-verifiables
+    label: Mitigations verifiables (controle, test ou configuration) et acceptations justifiees.
+    verifier: [security, architect]
+    required: true

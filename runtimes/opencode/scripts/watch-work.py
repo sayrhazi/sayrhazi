@@ -33,6 +33,7 @@ import importlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -59,8 +60,45 @@ ROLE_REPORT = {"architect": "plan.txt", "build-front": "frontend.txt",
 ROLE_STATUS_OK = {"build-back": ("TERMINÉ",), "reviewer": ("VALIDÉ", "VALIDÉ AVEC RÉSERVES"),
                   "security": ("VALIDÉ", "VALIDÉ AVEC RÉSERVES"),
                   "qa": ("VALIDÉ", "VALIDÉ AVEC RÉSERVES"),
-                  "build-front": ("VALIDÉ",), "architect": ("VALIDÉ",),
+                  "build-front": ("TERMINÉ",), "architect": ("VALIDÉ",),
                   "frontend": ("TERMINÉ",), "backend": ("TERMINÉ",)}
+
+# Anciens rapports frontend (avant l'unification des identités) : `VALIDÉ`
+# était le verdict d'Ali. On continue de le reconnaître pour ne pas bloquer
+# une installation existante, sans jamais l'écrire dans les nouveaux rapports.
+LEGACY_FRONTEND_STATUSES = {"TERMINÉ": ("VALIDÉ",), "VALIDÉ": ("TERMINÉ",)}
+
+# Rework route par proprietaire : etapes dont l'agent est decide par le
+# rapport (champ `next_agents`), pas par workflow.yaml.
+REWORK_STAGES = ("rework", "rework_qa", "rework_front")
+COUNTERS_FILE = "rework-counters.json"
+MAX_REWORK = 3
+EXPECTED_DESTINATAIRE = {
+    "review.txt:CORRECTIONS NÉCESSAIRES": "build-back",
+    "qa.txt:À COMPLÉTER": "build-back",
+    "qa.txt:CORRECTIONS NÉCESSAIRES": "build-front",
+}
+
+
+def report_next_agents(text: str) -> list[str]:
+    """Destinaires declares par `next_agents: [...]` ou `- role` (roles stables)."""
+    agents: list[str] = []
+    collecting = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if re.match(r"^next_agents\s*:", stripped, re.IGNORECASE):
+            collecting = True
+            rest = stripped.split(":", 1)[1].strip()
+            rest = rest.strip("[]")
+            agents.extend(a.strip().strip("'\"") for a in rest.split(",") if a.strip())
+            continue
+        if collecting:
+            item = re.match(r"^-\s+(\S+)\s*$", stripped)
+            if item:
+                agents.append(item.group(1).strip().strip("'\""))
+            elif stripped:
+                collecting = False
+    return [a.lower() for a in agents]
 
 # Condition déclarée -> cle lue dans sayrhazi.yaml (section quality).
 # design_required n'a pas d'indicateur : Ali reste manuel (Lot 4).
@@ -95,7 +133,7 @@ def isolation_clause(agent: str) -> str:
 
 TASK_RE = re.compile(r"^\s*task_id\s*:\s*(\S+)\s*$", re.MULTILINE | re.IGNORECASE)
 STATUS_RE = re.compile(r"^\s*status\s*:\s*(\S.*?)\s*$", re.MULTILINE | re.IGNORECASE)
-SECTION_HEADER_RE = re.compile(r"^## Étape (frontend|backend) - (Ali|Bamse)$")
+SECTION_HEADER_RE = re.compile(r"^## Étape (frontend|backend)(?:\s*-\s*.+)?$")
 
 
 def log(message: str) -> None:
@@ -285,12 +323,121 @@ TICK_SECONDS = 30
 
 
 def format_duration(seconds: float) -> str:
-    """Duree compacte : 5s, 8s, 1m, 2m14s."""
+    """Duree compacte : 5s, 1m, 2m14s, 1h02m03s."""
     total = max(0, int(seconds))
     if total < 60:
         return f"{total}s"
     minutes, rest = divmod(total, 60)
-    return f"{minutes}m" if rest == 0 else f"{minutes}m{rest:02d}s"
+    if minutes < 60:
+        return f"{minutes}m" if rest == 0 else f"{minutes}m{rest:02d}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h{minutes:02d}m{rest:02d}s"
+
+
+CALL_TIMEOUT = 7200
+
+
+def call_timeout(project_root: Path) -> int:
+    """Duree max d'un appel agent (s) : session.call_timeout de sayrhazi.yaml, defaut 3600."""
+    config = project_root / ".opencode" / "sayrhazi.yaml"
+    try:
+        text = config.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return CALL_TIMEOUT
+    in_session = False
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0 and stripped == "session:":
+            in_session = True
+            continue
+        if in_session:
+            if indent == 0:
+                break
+            match = re.match(r"^\s*call_timeout\s*:\s*(\d+)\s*$", line)
+            if match:
+                return max(60, int(match.group(1)))
+    return CALL_TIMEOUT
+
+
+def _kill_tree(proc: "subprocess.Popen") -> None:
+    """Tue le processus et ses enfants (Windows : taskkill /T ; POSIX : groupe)."""
+    try:
+        if IS_WINDOWS:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, text=True)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+# Appels agents en cours (thread watcher du dashboard ou boucle standalone) :
+# l'arret demande via l'UI doit tuer ces processus immediatement, pas attendre
+# la fin du timeout d'appel (jusqu'a 2 h par defaut).
+_ACTIVE_AGENT_PROCS: set = set()
+_ACTIVE_AGENT_PROCS_LOCK = threading.Lock()
+
+
+def _track_agent_proc(proc: "subprocess.Popen") -> None:
+    with _ACTIVE_AGENT_PROCS_LOCK:
+        _ACTIVE_AGENT_PROCS.add(proc)
+
+
+def _untrack_agent_proc(proc: "subprocess.Popen") -> None:
+    with _ACTIVE_AGENT_PROCS_LOCK:
+        _ACTIVE_AGENT_PROCS.discard(proc)
+
+
+def cancel_active_agent_calls() -> int:
+    """Tue l'arbre de chaque appel agent en cours. Retourne le nombre tue."""
+    with _ACTIVE_AGENT_PROCS_LOCK:
+        procs = list(_ACTIVE_AGENT_PROCS)
+    killed = 0
+    for proc in procs:
+        if proc.poll() is None:
+            _kill_tree(proc)
+            killed += 1
+    return killed
+
+
+def run_command(parts: list[str], cwd: Path, timeout: float = CALL_TIMEOUT) -> "subprocess.CompletedProcess":
+    """Execute une commande et tue tout l'arbre en cas de timeout.
+
+    `subprocess.run(shell=True, timeout=...)` ne tue que le shell sous Windows :
+    l'enfant garde les pipes ouverts et l'attente peut durer bien au-dela du
+    timeout (constate : 70 min pour 600 s). Ici l'arbre entier est tue.
+    """
+    if IS_WINDOWS:
+        command_str = " ".join(f'"{p}"' if " " in p else p for p in parts)
+        proc = subprocess.Popen(command_str, cwd=str(cwd), shell=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", errors="replace")
+    else:
+        proc = subprocess.Popen(parts, cwd=str(cwd),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", errors="replace",
+                                start_new_session=True)
+    _track_agent_proc(proc)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        out, err = proc.communicate()
+        raise subprocess.TimeoutExpired(proc.args, timeout, output=out, stderr=err)
+    finally:
+        _untrack_agent_proc(proc)
+    return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
 def find_project_root(start: Path) -> Optional[Path]:
@@ -323,6 +470,58 @@ def file_hash(path: Path) -> Optional[str]:
     except OSError as exc:
         log(f"ERREUR lecture {path}: {exc}")
         return None
+
+
+def _content_hashes(root: Path) -> dict:
+    """Empreintes des sources (frontend/, backend/) hors outillage et artefacts."""
+    hashes: dict = {}
+    skip = ("node_modules", "dist", ".git", "__pycache__", ".venv", ".opencode")
+    for part in ("frontend", "backend"):
+        base = root / part
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or any(p in skip for p in path.parts):
+                continue
+            try:
+                hashes[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                pass
+    return hashes
+
+
+def counters_path(root: Path) -> Path:
+    return root / ".opencode" / "state" / COUNTERS_FILE
+
+
+def load_counters(root: Path) -> dict:
+    """Gardes de boucle {'{etape}:{task_id}': {'count': n, 'sources': {fichier: hash}}}."""
+    path = counters_path(root)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    counters: dict = {}
+    for key, item in (data.get("counters") or {}).items():
+        if isinstance(item, dict):
+            counters[str(key)] = {
+                "count": int(item.get("count") or 0),
+                "sources": item.get("sources") if isinstance(item.get("sources"), dict) else {}}
+    return counters
+
+
+def save_counters(root: Path, counters: dict) -> Path:
+    """Ecriture atomique (temporaire puis remplacement) des gardes de boucle."""
+    path = counters_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"counters": counters}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return path
 
 
 def parse_backend_report(path: Path) -> Tuple[Optional[str], Optional[str]]:
@@ -544,38 +743,73 @@ def eligible_transitions(config: dict, triggers: dict, conditions: dict, outputs
         if current is None:
             continue
         task_id = current.get("task_id")
-        if not task_id or current.get("status") != (status or "").strip().upper():
+        if not task_id:
+            continue
+        declared = (status or "").strip().upper()
+        actual = current.get("status")
+        legacy_ok = (report == "frontend.txt"
+                     and actual in LEGACY_FRONTEND_STATUSES.get(declared, ()))
+        if actual != declared and not legacy_ok:
             continue
         condition = stage.get("condition")
         if condition and not conditions.get(condition, False):
             continue
         agent = stage.get("agent")
+        # Rework route par proprietaire : `next_agents` du rapport designe le
+        # destinataire ; a defaut, le routage par defaut du rapport s'applique.
+        # workflow.yaml donne l'agent par defaut, la declaration prime.
+        if sid in REWORK_STAGES:
+            declared = ((current.get("next") or "").strip().lower()
+                        or EXPECTED_DESTINATAIRE.get(f"{report}:{actual or ''}", ""))
+            if not declared:
+                continue
+            if declared != agent:
+                stage = dict(stage)
+                stage["agent"] = declared
+                agent = declared
         output_report = ROLE_REPORT.get(agent or "")
         if not output_report:
             continue
         # Règle fullstack : l'étape backend ne démarre que si la section
         # frontend de fullstack.txt est TERMINÉ.
-        if agent == "backend" and output_report == "fullstack.txt":
+        if output_report == "fullstack.txt" and agent in ("backend", "build-back"):
             if fullstack_sections is None or fullstack_sections.get("frontend") != "TERMINÉ":
                 continue
         out = outputs.get(output_report)
         if out and out.get("task_id") == task_id and out.get("mtime", 0) >= current.get("mtime", 0):
             continue
-        eligible.append((stage, task_id, f"{sid} prêt ({task_id})"))
+        eligible.append((stage, task_id, f"{sid} prêt ({task_id}) -> {agent}"))
     return eligible
 
 
 def parse_report_file(path: Path) -> Tuple[Optional[str], Optional[str], Optional[float]]:
     """(task_id, status, mtime) d'un rapport, ou (None, None, None)."""
+    data = parse_report_full(path)
+    return (data["task_id"], data["status"], data["mtime"])
+
+
+def parse_report_full(path: Path) -> dict:
+    """(task_id, status, mtime, next_agents) d'un rapport.
+
+    Les rapports sans `task_id` sont ignorés ({task_id: None, ...}).
+    """
+    empty = {"task_id": None, "status": None, "mtime": None, "next": "", "nexts": []}
     try:
         text = path.read_text(encoding="utf-8", errors="replace").lstrip(chr(0xFEFF))
         mtime = path.stat().st_mtime
     except OSError:
-        return None, None, None
+        return empty
     task = TASK_RE.search(text)
     status = STATUS_RE.search(text)
-    return ((task.group(1).strip() if task else None),
-            (status.group(1).strip().upper() if status else None), mtime)
+    if not task:
+        return empty
+    candidates = list(dict.fromkeys(report_next_agents(text)))
+    expected = EXPECTED_DESTINATAIRE.get(f"{path.name}:{(status.group(1).strip().upper() if status else '')}")
+    declared = candidates[0] if candidates else ""
+    next_agent = declared or (expected or "")
+    return {"task_id": task.group(1).strip(),
+            "status": status.group(1).strip().upper() if status else None,
+            "mtime": mtime, "next": next_agent, "nexts": candidates}
 
 
 def select_auto_stages(config: Optional[dict]) -> Tuple[list, list]:
@@ -616,12 +850,16 @@ def _reroute_without_backend(usable: list) -> None:
     Soit : Lawibrahim → plan.txt, Ali → frontend.txt, « les autres agents »
     suite — le watcher suit alors cette automation au lieu d'attendre un
     rapport de Bamse qui n'existe pas dans ce projet. Le statut du déclencheur
-    devient celui que Ali écrit (`VALIDÉ` pour le rapport build-front).
+    devient celui que Ali écrit (`TERMINÉ` pour le rapport build-front ;
+    `VALIDÉ` reste reconnu pour les anciens rapports).
     """
     front_report = ROLE_REPORT.get("build-front") or "frontend.txt"
-    front_status = (ROLE_STATUS_OK.get("build-front") or ("VALIDÉ",))[0]
+    front_status = (ROLE_STATUS_OK.get("build-front") or ("TERMINÉ",))[0]
+    # Seule l'étape de conception (déclenchée par plan.txt) compte : une étape
+    # de rework frontend automatique ne doit pas rerouter toute la chaîne.
     if not any(isinstance(s, dict) and s.get("agent") == "build-front"
-               and s.get("auto") for s in usable):
+               and s.get("auto") and (s.get("trigger") or {}).get("report") == "plan.txt"
+               for s in usable):
         return
     for stage in usable:
         trig = stage.get("trigger")
@@ -1297,6 +1535,7 @@ def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, 
 
     full_model, model_short = agent_model(project_root, agent_file)
     start = time.time()
+    timeout_s = call_timeout(project_root)
     run_id = build_run_id(start)
     title = session_title(task_id, agent_file, run_id)
     call = f"{trigger.get('report')} {trigger.get('status')} ({task_id}) -> appel de {agent_file}"
@@ -1316,12 +1555,9 @@ def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, 
     ticker.start()
 
     def _invoke():
-        parts = build_command(agent_file, prompt, title, full_model,
-                              session_id=session_id_to_use)
-        if IS_WINDOWS:
-            command_str = " ".join(f'"{p}"' if " " in p else p for p in parts)
-            return subprocess.run(command_str, cwd=str(project_root), capture_output=True, text=True, shell=True, timeout=600, encoding="utf-8", errors="replace")
-        return subprocess.run(parts, cwd=str(project_root), capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
+        return run_command(build_command(agent_file, prompt, title, full_model,
+                                         session_id=session_id_to_use), project_root,
+                           timeout=timeout_s)
 
     try:
         result = _invoke()
@@ -1331,7 +1567,7 @@ def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, 
         ticker.join()
         return False, "opencode_missing"
     except subprocess.TimeoutExpired:
-        log(f"ERREUR : timeout 600s sur appel {agent_file} ({task_id}, {format_duration(time.time() - start)} ecoulees).")
+        log(f"ERREUR : timeout {timeout_s}s sur appel {agent_file} ({task_id}, {format_duration(time.time() - start)} ecoulees).")
         stop_tick.set()
         ticker.join()
         if output_verified(project_root, output_report, task_id):
@@ -1535,13 +1771,65 @@ def main() -> int:
         release_lock(root)
 
 
+def fullstack_complete(path: Path) -> Optional[dict]:
+    """Declencheur backend equivalent si les deux sections fullstack sont TERMINE.
+
+    Retourne {task_id, status, mtime} ou None. Les deux sections doivent etre
+    `stage_status: TERMINÉ` : Ali et Bamse ont fini leur partie.
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").lstrip(chr(0xFEFF))
+        mtime = path.stat().st_mtime
+    except OSError:
+        return None
+    task = TASK_RE.search(text)
+    if not task:
+        return None
+    statuses: dict = {}
+    current = None
+    head_agent = ""
+    head_stage = ""
+    for raw in text.splitlines():
+        header = SECTION_HEADER_RE.match(raw.strip())
+        if header:
+            current = header.group(1)
+            continue
+        if current is None:
+            # Ancienne forme : bloc machine Ali avant l'en-tete de section.
+            if not head_agent:
+                ma = re.match(r"^\s*agent\s*:\s*(\S+)\s*$", raw, re.IGNORECASE)
+                if ma:
+                    head_agent = ma.group(1).strip().strip('"').strip("'").lower()
+            if not head_stage:
+                ms = re.match(r"^\s*(?:stage_status|status)\s*:\s*(\S.*)$", raw, re.IGNORECASE)
+                if ms:
+                    head_stage = ms.group(1).strip().strip('"').strip("'").upper()
+            continue
+        if current not in statuses:
+            mm = re.match(r"^\s*stage_status\s*:\s*(\S.*)$", raw, re.IGNORECASE)
+            if mm:
+                statuses[current] = mm.group(1).strip().strip('"').strip("'").upper()
+    if "frontend" not in statuses and head_stage == "TERMINÉ" \
+            and head_agent in ("build-front", "frontend", "designer"):
+        statuses["frontend"] = "TERMINÉ"
+    if statuses.get("frontend") == "TERMINÉ" and statuses.get("backend") == "TERMINÉ":
+        return {"task_id": task.group(1).strip(), "status": "TERMINÉ", "mtime": mtime}
+    return None
+
+
 def watched_reports(usable: list) -> list:
-    """Rapports déclencheurs des étapes automatiques, triés et uniques."""
+    """Rapports déclencheurs des étapes automatiques, triés et uniques.
+
+    `fullstack.txt` est surveillé dès qu'une étape déclenche sur `backend.txt` :
+    ses deux sections TERMINÉ satisfont ce déclencheur (fullstack complet).
+    """
     names = []
     for stage in usable:
         report = (stage.get("trigger") or {}).get("report")
         if report and report not in names:
             names.append(report)
+    if "backend.txt" in names and "fullstack.txt" not in names:
+        names.append("fullstack.txt")
     return sorted(names)
 
 
@@ -1554,6 +1842,8 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
     resume = root / ".opencode" / "resume"
     last_keys: set = set()
     last_hashes: dict = {}
+    counters: dict = load_counters(root)
+    escalated: set = set()
     attempts: dict = {}
     retry_due: dict = {}
     quota_blocked: set = set()
@@ -1569,11 +1859,21 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
         outputs: dict = {}
         for name in watched:
             path = resume / name
-            task_id, status, mtime = parse_report_file(path)
-            if task_id is None:
+            parsed = parse_report_full(path)
+            if parsed["task_id"] is None:
                 continue
-            triggers[name] = {"task_id": task_id, "status": status, "mtime": mtime or 0.0,
-                              "hash": file_hash(path)}
+            triggers[name] = {"task_id": parsed["task_id"], "status": parsed["status"],
+                              "mtime": parsed["mtime"] or 0.0, "next": parsed["next"],
+                              "nexts": parsed["nexts"], "hash": file_hash(path)}
+        # Fullstack complet : les deux sections TERMINÉ valent backend.txt TERMINÉ.
+        complete = fullstack_complete(resume / "fullstack.txt")
+        if complete is not None:
+            current = triggers.get("backend.txt")
+            if current is None or current.get("mtime", 0.0) <= complete["mtime"]:
+                triggers["backend.txt"] = {
+                    "task_id": complete["task_id"], "status": complete["status"],
+                    "mtime": complete["mtime"], "next": "", "nexts": [],
+                    "hash": file_hash(resume / "fullstack.txt")}
         for name in ROLE_REPORT.values():
             path = resume / name
             if not path.is_file():
@@ -1596,6 +1896,7 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
             log(f"État : {desc}")
             last_desc[0] = desc
         todo = []
+        sources_snapshot: dict | None = None
         for stage, task_id, why in found:
             trigger_report = (stage.get("trigger") or {}).get("report")
             key = f"{stage.get('id')}:{task_id}:{triggers.get(trigger_report, {}).get('hash')}"
@@ -1607,6 +1908,32 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
                 continue
             if key in exhausted:
                 continue
+            # Garde de boucle : au plus MAX_REWORK vacations par etape/tache
+            # sans changement de sources, puis escalade humaine (persistante).
+            if stage.get("id") in REWORK_STAGES:
+                if sources_snapshot is None:
+                    sources_snapshot = _content_hashes(root)
+                ckey = f"{stage.get('id')}:{task_id}"
+                entry = counters.get(ckey)
+                blocked = False
+                if entry is None:
+                    counters[ckey] = {"count": 1, "sources": sources_snapshot}
+                elif entry.get("sources") != sources_snapshot:
+                    entry["count"] = 1
+                    entry["sources"] = sources_snapshot
+                else:
+                    entry["count"] = int(entry.get("count") or 0) + 1
+                    if entry["count"] > MAX_REWORK:
+                        blocked = True
+                save_counters(root, counters)
+                if blocked:
+                    if ckey not in escalated:
+                        escalated.add(ckey)
+                        msg = (f"rework {stage.get('id')} ({task_id}) : {MAX_REWORK} vacations "
+                               f"sans changement de sources - escalade humaine, pas de relance auto")
+                        log(f"État : {msg}")
+                        journal(root, msg)
+                    continue
             todo.append((key, stage, task_id, why))
         if not todo:
             return False

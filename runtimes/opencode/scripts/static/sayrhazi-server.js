@@ -18,6 +18,7 @@ let pendingRevert = null;
 let rawToolTexts = [];
 let btnDebugJsonEl = null;
 let watcherRunning = false;
+let watcherBusy = ""; // "", "start" ou "stop" : transition en cours (spinner)
 let currentView = null;
 let isNavigating = false;
 let lastPath = null;
@@ -98,9 +99,83 @@ let sessionStreaming = {};
 // d'événements global et par /api/chat/session-status : permet d'afficher
 // « l'agent est en cours » même après déplacement ou rechargement.
 let runningSessions = {};
+// Session manuelle -> agent (fichier) qui la pilote : alimente la barre
+// d'activité du lien sidebar de cet agent. Distinct du point watcher.
+let sessionAgents = {};
+
+function rememberSessionAgent(sessionId, agentFile) {
+  if (sessionId && agentFile) sessionAgents[sessionId] = agentFile;
+}
+
+function manualRunningAgents() {
+  const agents = new Set();
+  const consider = (sid) => {
+    const agent = sessionAgents[sid] || (sid === currentSessionId ? selectedChatAgent : null);
+    if (agent) agents.add(agent);
+  };
+  Object.keys(runningSessions || {}).forEach(consider);
+  (workingSessions || new Set()).forEach(consider);
+  Object.keys(sessionStreaming || {}).forEach((sid) => { if (sessionStreaming[sid]) consider(sid); });
+  return agents;
+}
+
+function syncSidebarManualRunning() {
+  if (typeof document === "undefined" || !document.querySelectorAll) return;
+  let links = null;
+  try { links = document.querySelectorAll('.nav-list a[data-agent]'); } catch (e) { return; }
+  if (!links || !links.forEach) return;
+  const running = manualRunningAgents();
+  links.forEach((a) => {
+    const on = running.has(a.dataset.agent);
+    a.classList.toggle("is-running", on);
+    if (on) {
+      const label = (a.textContent || "").trim().replace(/\s*\(en cours\)$/, "");
+      a.setAttribute("aria-label", (label || a.dataset.agent) + " (en cours)");
+    } else {
+      a.removeAttribute("aria-label");
+    }
+  });
+}
 
 function isStopAvailable(sessionId) {
   return !!sessionStreaming[sessionId || currentSessionId];
+}
+
+// Apres l'ouverture d'une discussion chargee, le curseur attend dans la zone
+// de saisie, sans clic prealable. Appele apres la fin du chargement (spinner
+// disparu) ; le caret est place en fin de brouillon existant.
+// Le requestAnimationFrame ne vit que pour ce chargement : un envoi de
+// message (ou un nouveau chargement) l'annule immediatement.
+let chatFocusRafId = null;
+let chatFocusGeneration = 0;
+
+function cancelChatInputFocus() {
+  chatFocusGeneration++;
+  if (chatFocusRafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(chatFocusRafId);
+  }
+  chatFocusRafId = null;
+}
+
+function focusChatInputAfterOpen() {
+  cancelChatInputFocus();
+  const generation = chatFocusGeneration;
+  const input = document.getElementById("chat-message-input");
+  if (!input || input.disabled) return;
+  const apply = () => {
+    if (generation !== chatFocusGeneration) return; // annule par un envoi ou un nouveau chargement
+    chatFocusRafId = null;
+    try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+    try {
+      const end = (input.value || "").length;
+      input.setSelectionRange(end, end);
+    } catch (e) { /* type non selectionnable : le focus suffit */ }
+  };
+  if (typeof requestAnimationFrame === "function") {
+    chatFocusRafId = requestAnimationFrame(apply);
+  } else {
+    apply();
+  }
 }
 
 function setStopClickable(sessionId, on) {
@@ -445,6 +520,7 @@ function renderDashboard(data) {
     }
     agentList.appendChild(li);
   });
+  syncSidebarManualRunning();
 
   // Synchroniser l'état active du lien "Vue d'ensemble" selon l'agent sélectionné
   const dashboardLink = document.querySelector('.nav-list a[data-view="dashboard"]');
@@ -636,6 +712,8 @@ async function fetchChatSessions(agentFile) {
     if (generation !== chatListGeneration) return;
     const messages = data.messages || [];
     chatSessions = messages.slice();
+    messages.forEach((m) => { if (m && m.session) rememberSessionAgent(m.session, agentFile); });
+    syncSidebarManualRunning();
 
     if (messages.length === 0) {
       listEl.innerHTML = '<div class="chat-empty">Aucune session encore. Cliquez sur « Nouvelle session » pour commencer une conversation.</div>';
@@ -1483,6 +1561,7 @@ function handleSessionStreamEvent(ev) {
       // Sécurité : s'assurer que toutes les bulles user live portent leur id serveur.
       syncLiveUserMessageIds(currentSessionId);
     }
+    syncSidebarManualRunning();
     return;
   }
 
@@ -2515,7 +2594,10 @@ async function refreshRunningSessions() {
       // statut serveur en retard ; un vrai nouveau run émettra `busy`.
       if (type && type !== "idle" && !sessionIdleAt[sid]) runningSessions[sid] = type;
     });
+    if (currentSessionId && selectedChatAgent) rememberSessionAgent(currentSessionId, selectedChatAgent);
+    (chatSessions || []).forEach((s) => { if (s && s.session) rememberSessionAgent(s.session, selectedChatAgent); });
     applyRunningStateToCurrent();
+    syncSidebarManualRunning();
   } catch (err) { /* silencieux : l'état connu reste affiché */ }
 }
 
@@ -2525,7 +2607,9 @@ function markSessionIdle(sessionId) {
   if (!sessionId) return;
   delete runningSessions[sessionId];
   sessionIdleAt[sessionId] = Date.now();
+  workingSessions.delete(sessionId);
   sessionStreaming[sessionId] = false;
+  syncSidebarManualRunning();
   workingSessions.delete(sessionId);
   if (sessionId === currentSessionId) {
     hideAgentWorkingIndicator();
@@ -2552,6 +2636,7 @@ function applyRunningStateToCurrent() {
     setSendButtonState("send");
     sessionStreaming[sessionId] = false;
   }
+  syncSidebarManualRunning();
 }
 
 // Format des événements OpenCode 1.19 : {id, type, properties: {...}}.
@@ -2603,7 +2688,9 @@ function handleSessionEvent(data) {
       } else {
         runningSessions[sessionId] = type;
         delete sessionIdleAt[sessionId]; // nouveau run : il peut être réaffiché
+        if (sessionId === currentSessionId) rememberSessionAgent(sessionId, selectedChatAgent);
         if (sessionId === currentSessionId) applyRunningStateToCurrent();
+        syncSidebarManualRunning();
       }
     }
     return;
@@ -2854,6 +2941,9 @@ async function loadSessionMessages(sessionId, sessionTitle) {
     }
   }
   if (switching) {
+    // Un focus programme du chargement precedent ne doit pas survivre a ce
+    // nouveau chargement (ni a l'envoi qui suit).
+    cancelChatInputFocus();
     // Quitter une discussion coupe le suivi des sous-agents ouverts ; il sera
     // reconnecté au retour, quand le bloc Task sera rendu de nouveau.
     if (typeof disconnectAllSubagentStreams === "function") disconnectAllSubagentStreams();
@@ -3055,6 +3145,12 @@ async function loadSessionMessages(sessionId, sessionTitle) {
       el.classList.toggle("active", el.dataset.sessionId === sessionId);
     });
     scrollChatToBottom();
+    // Ouverture d'une autre discussion (spinner retire) ou rien n'a le focus :
+    // le curseur attend dans la saisie. Un rechargement de la meme discussion
+    // pendant la frappe ne deplace pas le caret.
+    if (switching || !document.activeElement || document.activeElement === document.body) {
+      focusChatInputAfterOpen();
+    }
     // Le flux SSE /api/chat/stream est ouvert lors d'un envoi (sendChatMessage),
     // pas ici (sauf agent encore en cours de réponse).
   } catch (err) {
@@ -3100,7 +3196,7 @@ async function startNewSession() {
         conv.innerHTML = '<div class="chat-empty">Nouvelle session prête. Écrivez votre premier message.</div>';
       }
       const input = document.getElementById("chat-message-input");
-      if (input) input.focus();
+      if (input) focusChatInputAfterOpen();
     } else {
       showChatErrorModal("Création impossible", "Impossible de créer une session : " + (data.message || "inconnue"));
     }
@@ -3233,6 +3329,9 @@ async function sendChatMessage() {
     };
   });
   appendChatMessage("user", liveText, new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), false, false, null, false, null, null, null, null, null, null, null, null, null, liveItems);
+  // Envoi en cours : le focus programme du chargement de session est annule
+  // immediatement, il ne doit plus se declencher apres coup.
+  cancelChatInputFocus();
   input.value = "";
   input.style.height = "";
   updateSendButtonAvailability();
@@ -3299,6 +3398,8 @@ async function sendChatMessage() {
       if (currentSessionId) {
         workingSessions.add(currentSessionId);
         sessionStreaming[currentSessionId] = true;
+        rememberSessionAgent(currentSessionId, selectedChatAgent);
+        syncSidebarManualRunning();
       }
       setSendButtonState("stop");
       if (btn) btn.disabled = true;
@@ -3534,7 +3635,7 @@ function renderToolSimple(tool, file, toolContent, todos, params, running) {
   file = toRelativePath(file || "");
   var color = getToolColor(tool);
   var fileHtml = file ? '<span class="tool-file" style="color:' + color + ';">' + esc(file) + '</span>' : '';
-  // Parametres d'appel (read [offset=30, limit=40], grep [pattern=...])
+  // Parametres d'appel (read [limit=40, offset=30], grep [pattern=...])
   var paramsHtml = params ? '<span class="tool-params">[' + esc(params) + ']</span>' : '';
   var runningHtml = running ? '<span class="chat-spinner tool-spinner" aria-hidden="true"></span>' : '';
 
@@ -6141,43 +6242,72 @@ function updateWatcherUI() {
   const btnStart = document.getElementById("btn-watcher-start");
   const btnStop = document.getElementById("btn-watcher-stop");
   const status = document.getElementById("watcher-control-status");
-  if (btnStart) btnStart.disabled = watcherRunning;
-  if (btnStop) btnStop.disabled = !watcherRunning;
+  const busy = watcherBusy;
+  if (btnStart) {
+    btnStart.disabled = watcherRunning || !!busy;
+    btnStart.innerHTML = busy === "start"
+      ? '<span class="chat-spinner watcher-spinner" aria-hidden="true"></span>Démarrage…'
+      : "Démarrer le watcher";
+  }
+  if (btnStop) {
+    btnStop.disabled = !watcherRunning || !!busy;
+    btnStop.innerHTML = busy === "stop"
+      ? '<span class="chat-spinner watcher-spinner" aria-hidden="true"></span>Arrêt…'
+      : "Arrêter le watcher";
+  }
   if (status) {
-    status.textContent = watcherRunning ? "en cours" : "arrêté";
-    status.className = "badge " + (watcherRunning ? "bg-success" : "bg-danger");
+    status.textContent = busy === "start" ? "démarrage…"
+      : busy === "stop" ? "arrêt…"
+      : watcherRunning ? "en cours" : "arrêté";
+    status.className = "badge " + (busy ? "bg-warning" : watcherRunning ? "bg-success" : "bg-danger");
   }
 }
 
 async function startWatcher() {
+  if (watcherBusy) return;
+  watcherBusy = "start";
+  updateWatcherUI();
   try {
     const response = await fetch("/api/worker/start", { method: "POST" });
     const data = await response.json();
     if (data.ok) {
       watcherRunning = true;
-      updateWatcherUI();
     } else {
       alert(data.message || "Impossible de démarrer le watcher.");
+      await fetchWatcherStatus();
     }
   } catch (err) {
     console.error("Erreur démarrage watcher:", err);
     alert("Erreur de connexion au serveur.");
+    await fetchWatcherStatus();
+  } finally {
+    watcherBusy = "";
+    updateWatcherUI();
+    if (typeof loadData === "function") loadData();
   }
 }
 
 async function stopWatcher() {
+  if (watcherBusy) return;
+  watcherBusy = "stop";
+  updateWatcherUI();
   try {
     const response = await fetch("/api/worker/stop", { method: "POST" });
     const data = await response.json();
     if (data.ok) {
       watcherRunning = false;
-      updateWatcherUI();
     } else {
       alert(data.message || "Impossible d'arrêter le watcher.");
+      await fetchWatcherStatus();
     }
   } catch (err) {
     console.error("Erreur arrêt watcher:", err);
     alert("Erreur de connexion au serveur.");
+    await fetchWatcherStatus();
+  } finally {
+    watcherBusy = "";
+    updateWatcherUI();
+    if (typeof loadData === "function") loadData();
   }
 }
 

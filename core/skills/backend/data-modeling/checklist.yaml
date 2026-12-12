@@ -1,0 +1,21 @@
+items:
+  - id: contraintes-base
+    label: Contraintes en base (fk, unique, not null, check) en plus de l'application.
+    verifier: [build-back, reviewer]
+    required: true
+  - id: migration-testee
+    label: Migration additive et testee sur une base avec donnees existantes.
+    verifier: [build-back]
+    required: true
+  - id: index-justifies
+    label: Index justifies par des requetes reelles, pas par champ.
+    verifier: [build-back]
+    required: false
+  - id: pas-de-destruction
+    label: Aucune suppression ou renommage brutal sans transition ni sauvegarde.
+    verifier: [build-back, security]
+    required: true
+  - id: dates-type-date
+    label: Dates seules en type DATE AAAA-MM-JJ, regle passe/futur applicative.
+    verifier: [build-back]
+    required: false

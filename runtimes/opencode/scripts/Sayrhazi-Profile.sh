@@ -7,7 +7,9 @@
 #
 # Fonctions : Sayrhazi, tunda, update, info, remove
 #             (+ Sayrhazi-Install/Check/Update).
-# Les flags (-*, ex. --version) vont au CLI ; un chemin va à l'installeur.
+# Sur la machine de developpement du noyau (SAYRHAZI_HOME defini), le depot
+# est canonique ; sans SAYRHAZI_HOME, repli sur le bin npm installe.
+# Les flags (-*, ex. --version) vont au CLI ; un chemin va a l'installeur.
 # Bash sensible à la casse : `Sayrhazi` (fonction) et `sayrhazi` (bin npm) coexistent.
 
 Sayrhazi-Install() {
@@ -61,17 +63,14 @@ remove() {
 }
 
 Sayrhazi() {
-    if [ $# -ge 1 ]; then
-        case "$1" in
-            -*) python3 "$SAYRHAZI_HOME/cli/main.py" "$@"; return $? ;;
-            check|install)
-                local sub="$1"; shift
-                Sayrhazi-"${sub^}" "${1:-.}"
-                return $? ;;
-        esac
+    # Machine de developpement du noyau : SAYRHAZI_HOME defini -> depot
+    # canonique pour toutes les commandes. Sinon, bin npm installe.
+    if [ -n "${SAYRHAZI_HOME:-}" ]; then
+        python3 "$SAYRHAZI_HOME/cli/main.py" "$@"; return $?
     fi
-    local path="${1:-.}"
-    python3 "$SAYRHAZI_HOME/engine/banner.py" sayrhazi
-    Sayrhazi-Install "$path" || { echo "Installation echouee."; return 1; }
-    Sayrhazi-Check "$path"
+    if command -v sayrhazi >/dev/null 2>&1; then
+        sayrhazi "$@"; return $?
+    fi
+    echo "Sayrhazi introuvable : definissez SAYRHAZI_HOME ou installez-le via npm." >&2
+    return 1
 }

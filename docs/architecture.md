@@ -36,6 +36,7 @@ Projet/
     ├── features/
     ├── state/             local à la machine (à ignorer par git)
     └── backup/            backups de config (à ignorer par git)
+```
 
 Le runtime (watcher, serveur unifié, dashboard web et ses assets) vit dans le
 noyau Sayrhazi installé : `sayrhazi server` le lance avec le projet cible.
@@ -49,7 +50,7 @@ Les rapports des agents, l'historique et la configuration restent dans le projet
 
 ## Rôles
 
-Lawibrahim clarifie le besoin et consigne les décisions validées. Ali maquette l'UI quand la tâche est visuelle. Bamse implémente et vérifie le code. Hadji contrôle la qualité générale, sans remplacer l'audit sécurité. Hifadhui examine les risques de sécurité. Zawadi vérifie le comportement réel et l'expérience visuelle lorsqu'un navigateur ou des captures sont disponibles.
+Lawibrahim clarifie le besoin et consigne les décisions validées. Ali possède le frontend : il maquette l'UI quand la tâche est visuelle et l'implémente, en création comme en modification. Bamse possède le backend : il implémente et vérifie le serveur, l'API, les données et les migrations. Hadji contrôle la qualité générale, sans remplacer l'audit sécurité. Hifadhui examine les risques de sécurité. Zawadi vérifie le comportement réel et l'expérience visuelle lorsqu'un navigateur ou des captures sont disponibles, et seule émet le verdict QA.
 
 Les rôles sont séparés pour éviter l'auto-validation. Les agents de review, sécurité et QA analysent et rapportent ; ils ne modifient pas le code source.
 

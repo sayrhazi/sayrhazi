@@ -1,0 +1,7 @@
+id: web-hardening
+name: Durcissement web
+domain: security
+description: Verifie en-tetes, CSP, CORS, cookies, cache et exposition d'erreurs d'une application web, preuve a l'appui.
+agents: [security]
+activation: explicite
+budget_lines: 100

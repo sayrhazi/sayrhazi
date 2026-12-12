@@ -1,0 +1,17 @@
+items:
+  - id: csp-justifiee
+    label: CSP sans unsafe-eval et sans unsafe-inline script non justifie, servie reellement.
+    verifier: [security]
+    required: true
+  - id: cors-limite
+    label: CORS limite aux origines reelles, origine inconnue refusee.
+    verifier: [security]
+    required: true
+  - id: cookies-sessions
+    label: Cookies HttpOnly/Secure/SameSite adaptes, CSRF traite si cookies.
+    verifier: [security]
+    required: true
+  - id: exposition-maitrisee
+    label: Erreurs generiques, fichiers sensibles inaccessibles, debug desactive.
+    verifier: [security]
+    required: true

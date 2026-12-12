@@ -1,0 +1,7 @@
+id: api-design
+name: Conception d'API
+domain: backend
+description: Dessine une API coherente - ressources, statuts, erreurs stables, pagination, compatibilite - avant de coder.
+agents: [build-back]
+activation: explicite
+budget_lines: 100

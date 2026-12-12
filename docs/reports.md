@@ -21,8 +21,8 @@ Les journaux recommandés sont `build-log.md`, `design-log.md`, `review-log.md`,
 `fullstack.txt` est utilisé uniquement par les tâches de scope `fullstack`. Il conserve les rapports d'implémentation d'Ali et de Bamse dans des sections clairement séparées :
 
 * En-tête partagé : `task_id`, `scope` (doit valoir `fullstack`), `status`.
-* Section `## Étape frontend - Ali` : `agent: frontend`, `stage_status`, `completed_at`, `summary`, etc. Seul Ali peut mettre à jour cette section.
-* Section `## Étape backend - Bamse` : `agent: backend`, `stage_status`, `completed_at`, `summary`, etc. Seul Bamse peut mettre à jour cette section.
+* Section `## Étape frontend - Ali` : `agent: build-front`, `stage_status`, `completed_at`, `summary`, etc. Seul Ali peut mettre à jour cette section. Les anciens rapports `agent: frontend` restent lisibles.
+* Section `## Étape backend - Bamse` : `agent: build-back`, `stage_status`, `completed_at`, `summary`, etc. Seul Bamse peut mettre à jour cette section. Les anciens rapports `agent: backend` restent lisibles.
 
 La mise à jour est non destructive : modifier une section préserve intégralement l'autre. Validateur : `engine/fullstack.py` (`read_fullstack`, `update_section`, `validate_fullstack`). `tunda`/`checker` signalent les violations sans bloquer.
 
@@ -67,10 +67,12 @@ Les problèmes sont classés `CRITIQUE`, `HAUTE`, `MOYENNE` ou `FAIBLE`. Un rapp
 `TERMINÉ` décrit l'achèvement d'un travail, `VALIDÉ` décrit un verdict : ne pas les mélanger.
 
 * Lawibrahim (`plan.txt`, auteur `architect`) : `À IMPLÉMENTER`, `INFORMATIF`, `VALIDÉ` (décision prise, déclenche l'implémentation).
-* Bamse (`backend.txt`) : `EN COURS`, `TERMINÉ` ou `BLOQUÉ`.
-* Ali (`frontend.txt`) : `PROPOSÉ` ou `VALIDÉ`.
+* Ali (`frontend.txt`, auteur `build-front`) : `EN COURS`, `TERMINÉ` ou `BLOQUÉ` pour l'avancement, plus l'auto-évaluation `verdict: PROPOSÉ | CONFORME`. `CONFORME` est le jugement d'Ali sur sa conception, jamais une validation QA.
+* Bamse (`backend.txt`, auteur `build-back`) : `EN COURS`, `TERMINÉ` ou `BLOQUÉ`.
 * Hadji (`review.txt`) et Hifadhui (`security.txt`) : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES` ou `CORRECTIONS NÉCESSAIRES`.
-* Zawadi (`qa.txt`) : mêmes verdicts, plus `À COMPLÉTER` lorsque l'observation réelle manque - ce verdict rappelle Bamse automatiquement (`rework_qa`, sauf `backend.txt` plus récent).
+* Zawadi (`qa.txt`) : seule autorité du verdict QA - `VALIDÉ`, `VALIDÉ AVEC RÉSERVES`, `CORRECTIONS NÉCESSAIRES` ou `À COMPLÉTER` lorsque l'observation réelle manque. `À COMPLÉTER` rappelle Bamse (`rework_qa`) ; `CORRECTIONS NÉCESSAIRES` sur l'interface rappelle Ali (`rework_front`).
+
+Une seule identité par rapport : `agent: build-front` ou `agent: build-back`. Les valeurs `frontend`, `backend`, `designer` et `builder` ne sont acceptées qu'en lecture pour les anciens rapports, et `PROPOSÉ`/`VALIDÉ` restent lus comme anciens statuts d'Ali. Les nouveaux rapports n'utilisent que les formes canoniques.
 
 ## Contrat minimal d'une tâche
 

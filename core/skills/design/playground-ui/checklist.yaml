@@ -1,0 +1,17 @@
+items:
+  - id: isolation-et-reset
+    label: Execution isolee et reinitialisation en une action.
+    verifier: [build-front]
+    required: true
+  - id: aucun-secret-exemple
+    label: Aucune cle reelle, aucun secret dans les exemples.
+    verifier: [build-front, qa]
+    required: true
+  - id: erreurs-lisibles
+    label: Erreur affichee en clair, sans trace serveur ni secret.
+    verifier: [build-front, qa]
+    required: true
+  - id: mobile-clavier
+    label: Editeur et sortie utilisables en mobile et au clavier.
+    verifier: [build-front, qa]
+    required: false

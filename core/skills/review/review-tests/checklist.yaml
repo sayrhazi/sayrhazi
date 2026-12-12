@@ -1,0 +1,17 @@
+items:
+  - id: test-par-intention
+    label: Un test de regression par bug corrige et par invariant ajoute.
+    verifier: [reviewer]
+    required: true
+  - id: assertions-reelles
+    label: Assertions sur des valeurs concretes, cas negatifs et limites.
+    verifier: [reviewer]
+    required: true
+  - id: fiabilite-tests
+    label: Pas de flaky, de skip non justifie ni de sur-mocking.
+    verifier: [reviewer]
+    required: false
+  - id: destinataire-test
+    label: Correction attribuee au proprietaire (frontend Ali, backend Bamse).
+    verifier: [reviewer]
+    required: false

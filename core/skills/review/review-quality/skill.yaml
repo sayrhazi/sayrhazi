@@ -1,0 +1,7 @@
+id: review-quality
+name: Review qualite
+domain: review
+description: Juge la qualite d'une livraison - diff reel, criteres, bugs, regressions - sans coder ni rendre le verdict securite.
+agents: [reviewer]
+activation: explicite
+budget_lines: 110

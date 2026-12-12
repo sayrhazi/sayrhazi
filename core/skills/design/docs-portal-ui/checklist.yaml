@@ -1,0 +1,17 @@
+items:
+  - id: navigation-contextualisee
+    label: Position courante visible et navigation mobile accessible.
+    verifier: [build-front, qa]
+    required: true
+  - id: code-copiable
+    label: Blocs de code avec langue, bouton copier et contraste verifie.
+    verifier: [build-front, qa]
+    required: true
+  - id: recherche-utile
+    label: Recherche avec etats vide et erreur explicites.
+    verifier: [build-front]
+    required: false
+  - id: accessibilite-docs
+    label: Focus visible, clavier, skiplink et contrastes.
+    verifier: [build-front, qa]
+    required: false

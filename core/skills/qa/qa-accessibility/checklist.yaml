@@ -1,0 +1,21 @@
+items:
+  - id: clavier-complet
+    label: Parcours complet au clavier, ordre logique, pas de piege involontaire.
+    verifier: [qa]
+    required: true
+  - id: focus-visible
+    label: Focus visible et contraste suffisant sur chaque element interactif.
+    verifier: [qa]
+    required: true
+  - id: noms-accessibles
+    label: Labels associes, boutons nommes, titres hierarchises.
+    verifier: [qa]
+    required: true
+  - id: contrastes-mesures
+    label: Ratios mesures (texte et composants), thème clair et sombre.
+    verifier: [qa]
+    required: false
+  - id: zoom-mouvement
+    label: Zoom 200 % utilisable et prefers-reduced-motion respecte.
+    verifier: [qa]
+    required: false

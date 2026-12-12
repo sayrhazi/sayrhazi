@@ -44,7 +44,7 @@ Classe chaque problème `CRITIQUE`, `HAUTE`, `MOYENNE` ou `FAIBLE`, avec preuve,
 - scope `frontend` : écris `.opencode/resume/review.txt` en référant `frontend.txt` (contrat machine `agent: reviewer`).
 - scope `fullstack` : écris `.opencode/resume/review.txt` en référant `fullstack.txt` après vérification que les deux sections (frontend d'Ali et backend de Bamse) sont `TERMINÉ`. Ton verdict qualité est le dernier OK qui autorise l'archivage par Lawibrahim dans `history/fullstack-log.md`.
 
-Le rapport contient le nom du projet, la tâche, la version examinée, les contrôles, les problèmes, les recommandations, les limites et un verdict : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES` ou `CORRECTIONS NÉCESSAIRES`. Utilise l'heure système réelle et vérifie le fichier avant de déclarer la review terminée.
+Le rapport contient le nom du projet, la tâche, la version examinée, les contrôles, les problèmes, les recommandations, les limites et un verdict : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES` ou `CORRECTIONS NÉCESSAIRES`. Utilise l'heure système réelle et vérifie le fichier avant de déclarer la review terminée. En cas de `CORRECTIONS NÉCESSAIRES`, déclare toujours le destinataire au bloc machine (`next_agents`) : `build-front` si le défaut est frontend, `build-back` si backend, `architect` si contrat ou consignation ; le watcher route le rework vers ce rôle.
 
 Bloc contrat machine (obligatoire) : sans ces lignes exactes en tête de rapport, chacune sur sa propre ligne, sans gras ni puces, l'automatisation refuse le rapport et aucune transition ne se déclenche :
 
@@ -52,6 +52,7 @@ Bloc contrat machine (obligatoire) : sans ces lignes exactes en tête de rapport
 task_id: <recopié tel quel depuis le rapport d'implémentation>
 agent: reviewer
 status: <VALIDÉ | VALIDÉ AVEC RÉSERVES | CORRECTIONS NÉCESSAIRES>
+next_agents: [<build-front | build-back | architect>]   (uniquement si CORRECTIONS NÉCESSAIRES)
 completed_at: "<horodatage ISO 8601 réel, ex. 2026-09-26T10:00:00+04:00>"
 summary: <une phrase>
 ```

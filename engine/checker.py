@@ -175,6 +175,24 @@ def main() -> int:
     except ImportError:
         pass
 
+    # Skills (D1) : informatif seulement, ne change jamais le code de sortie.
+    skill_notes: list[str] = []
+    try:
+        from skill_registry import (checklist_notes, config_from_text, load_catalog,
+                            plan_skills)
+        catalog, notes = load_catalog(opencode / "skills")
+        skill_notes.extend(notes)
+        if catalog:
+            skill_notes.append(f"{len(catalog)} skill(s) valide(s) : " + ", ".join(sorted(catalog)))
+        cfg_text = config.read_text(encoding="utf-8", errors="replace") if config.is_file() else ""
+        plan_file = opencode / "resume" / "plan.txt"
+        plan_ids = (plan_skills(plan_file.read_text(encoding="utf-8", errors="replace"))
+                    if plan_file.is_file() else [])
+        skill_notes.extend(checklist_notes(opencode, catalog,
+                                          config_from_text(cfg_text), plan_ids))
+    except ImportError:
+        pass
+
     if install_errors:
         print("Installation Sayrhazi echouee :")
         for error in install_errors:
@@ -191,6 +209,8 @@ def main() -> int:
             print(f"- [workflow] {note}")
         for note in report_notes:
             print(f"- [rapport] {note}")
+        for note in skill_notes:
+            print(f"- [skill] {note}")
         print("Completez .opencode/sayrhazi.yaml avant utilisation.")
         return 1
 
@@ -202,6 +222,8 @@ def main() -> int:
         print(f"- [workflow] {note}")
     for note in report_notes:
         print(f"- [rapport] {note}")
+    for note in skill_notes:
+        print(f"- [skill] {note}")
     return 0
 
 

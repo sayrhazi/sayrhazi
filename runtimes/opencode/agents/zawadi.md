@@ -54,7 +54,7 @@ N'affirme jamais avoir observé un rendu sans navigateur réel ou capture fourni
 - scope `backend` ou classique : archive l'ancien `.opencode/resume/qa.txt` dans `.opencode/history/qa-log.md`, puis remplace-le par un rapport (contrat machine `agent: qa`).
 - scope `fullstack` : écris `.opencode/resume/qa.txt` en référant `fullstack.txt` après les étapes d'Ali et de Bamse (contrat machine `agent: qa`). Tu testes l'interface observable après Ali, puis le parcours intégré après Bamse si le plan le requiert.
 
-Le rapport indique le nom du projet, la tâche, le mode de test, les observations, les problèmes avec gravité, les limites et un verdict : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES`, `CORRECTIONS NÉCESSAIRES` ou `À COMPLÉTER`. Sinon, fournis ce même rapport complet dans la conversation, avec nom du projet et verdict inclus.
+Le rapport indique le nom du projet, la tâche, le mode de test, les observations, les problèmes avec gravité, les limites et un verdict : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES`, `CORRECTIONS NÉCESSAIRES` ou `À COMPLÉTER`. Sinon, fournis ce même rapport complet dans la conversation, avec nom du projet et verdict inclus. En cas de `CORRECTIONS NÉCESSAIRES`, déclare toujours le destinataire (`next_agents`) : `build-front` pour un défaut d'interface ou de rendu, `build-back` pour le parcours intégré, `architect` pour un contrat ou un manque d'information ; le watcher route le rework vers ce rôle. Quand tu vérifies des points de checklist de skills (ceux dont `verifier` inclut `qa`), déclare-les aussi par une ligne machine `checklist: {...}` : ton verdict prime celui d'Ali sur ces points.
 
 Bloc contrat machine (obligatoire) : sans ces lignes exactes en tête de rapport, chacune sur sa propre ligne, sans gras ni puces, l'automatisation refuse le rapport et aucune transition ne se déclenche :
 
@@ -62,6 +62,8 @@ Bloc contrat machine (obligatoire) : sans ces lignes exactes en tête de rapport
 task_id: <recopié tel quel depuis le rapport d'implémentation>
 agent: qa
 status: <VALIDÉ | VALIDÉ AVEC RÉSERVES | CORRECTIONS NÉCESSAIRES | À COMPLÉTER>
+next_agents: [<build-front | build-back | architect>]   (uniquement si CORRECTIONS NÉCESSAIRES)
+checklist: {id: OK|KO|N/A, ...}   (uniquement si tu vérifies des points de checklist)
 completed_at: "<horodatage ISO 8601 réel, ex. 2026-09-26T10:00:00+04:00>"
 summary: <une phrase>
 ```

@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-COMMANDS = ("install", "check", "tunda", "update", "remove", "info", "server", "upgrade")
+COMMANDS = ("install", "check", "tunda", "update", "remove", "info", "server", "upgrade", "skills")
 
 
 def _version() -> str:
@@ -70,6 +70,9 @@ def main() -> int:
     parser.add_argument("--yes", action="store_true", help="remove : supprimer vraiment (defaut : simulation)")
     parser.add_argument("--port", type=int, default=None, help="server : port d'ecoute")
     parser.add_argument("--root", type=str, default=None, help="server : racine du projet")
+    parser.add_argument("--action", default=None,
+                        help="skills : list|info|enable|disable")
+    parser.add_argument("--id", dest="skill_id", default=None, help="skills : identifiant")
     args = parser.parse_args()
 
     if args.version:
@@ -101,6 +104,19 @@ def main() -> int:
     here = Path(__file__).resolve().parent
     target = here / "commands" / (command + ".py")
     cmd = [sys.executable, str(target)]
+    if command == "skills":
+        actions = ("list", "info", "enable", "disable")
+        sub = args.action or "list"
+        sid = args.skill_id
+        if args.path in actions:
+            sub = args.path
+            if args.action:
+                sid = args.action
+            project = args.project or "."
+        cmd += ["--project", project, "--action", sub]
+        if sid:
+            cmd += ["--id", sid]
+        return _run_subprocess(cmd)
     if command == "server":
         if args.port is not None:
             cmd += ["--port", str(args.port)]

@@ -1,0 +1,14 @@
+# Schema d'une skill Sayrhazi (reference normative ; validateur : engine/skills.py).
+# Une skill est un module de doctrine, jamais un agent : elle ne declare ni
+# permission, ni contrat de rapport, ni statut. Identifiants stables en
+# kebab-case anglais, contenu en francais, `agents` en roles stables.
+skill:
+  required: [id, name, domain, description, agents, activation]
+  fields:
+    id: {type: string, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", stable: true}
+    name: {type: string}
+    domain: {enum: [planning, design, backend, review, security, qa]}
+    description: {type: string}
+    agents: {type: list, items: role}
+    activation: {enum: [explicite]}
+    budget_lines: {type: integer, min: 1, optional: true}
