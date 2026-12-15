@@ -10,7 +10,7 @@
 ║    \___ \ / _` | | | | '__| '_ \ / _` |_  / | |   ║
 ║     ___) | (_| | |_| | |  | | | | (_| |/ /__| |   ║
 ║    |____/ \__,_|\__, |_|  |_| |_|\__,_/_____|_|   ║
-║                 |___/  v0.18.0 - sayrhazi         ║
+║                 |___/  v0.18.1 - sayrhazi         ║
 ║                                                   ║
 ╚═══════════════════════════════════════════════════╝
 ```
@@ -59,6 +59,24 @@ Tous les agents respectent les règles communes (`AGENTS.md` du projet) : lire `
 | **Zawadi** | `agent/zawadi.md` | Testeuse QA visuelle et fonctionnelle - rendu réel, responsive, modes clair/sombre, parcours. Teste après Ali (frontal) et/ou après Bamse (parcours intégré) selon le plan. Ne déduit jamais un rendu du seul code. | `opencode/big-pickle` (vision) | `#14B8A6` |
 
 Tous en `mode: primary` - on parle à un seul agent à la fois. Flux par scope : `frontend` → Lawibrahim → Ali → Zawadi (si requis) → Hadji ; `backend` → Lawibrahim → Bamse → Hifadhui (si requis) → Zawadi (si requis) → Hadji ; `fullstack` → Lawibrahim → Ali (section frontend) → Bamse (section backend, après Ali TERMINÉ) → contrôles requis → Hadji (verdict final) → archivage par Lawibrahim après OK global. Hifadhui sur les zones à risque. Les noms d'affichage sont modifiables par projet via `agents:` dans `sayrhazi.yaml` (fichiers et rôles stables).
+
+## Routage des agents
+
+Un livrable appelle son contrôleur ; une anomalie passe par une seule porte, Lawibrahim.
+
+| Événement | Condition | Agent appelé | Suite |
+|---|---|---|---|
+| Ali termine le frontend | `frontend_qa: avant_backend` et interface testable | Zawadi (`visual_qa`) | Bamse attend un verdict QA accepté (`VALIDÉ` ou `VALIDÉ AVEC RÉSERVES`) |
+| Ali termine le frontend | QA reportée (`apres_integration`) ou `non_requise` | personne | La QA n'est jamais comptée comme réussie |
+| Bamse termine le backend | - | Hadji (`review`) | Verdict qualité |
+| Bamse termine le backend | audit sécurité requis | Hifadhui (`security`) | Verdict sécurité |
+| Bamse termine le backend | QA intégrée requise et parcours observable modifié | Zawadi (`visual_qa`) | Verdict intégré |
+| Verdict non conforme (`CORRECTIONS NÉCESSAIRES`, `À COMPLÉTER`) | plan sans décision fraîche | Lawibrahim (triage) | Consigne `next_agents` + `controls_to_replay` dans `plan.txt` |
+| Décision de reprise consignée | plan plus récent que le verdict | Ali ou Bamse (décidé) | Correction ciblée, puis contrôles affectés rejoués |
+| `qa.txt À COMPLÉTER` | - | Lawibrahim | Termine le contrôle ou maintient l'étape bloquée |
+| Contrôles requis acceptés | réserves non bloquantes consignées | clôture | Archivage par Lawibrahim |
+
+Règles : le `next_agents` d'un rapport de contrôle est une **suggestion** - seul le plan route. Un point de checklist obligatoire `KO` fait compter un `TERMINÉ` comme `BLOQUÉ`. Après une correction, seuls les contrôles affectés sont rejoués. Un `VALIDÉ AVEC RÉSERVES` n'est accepté à la clôture que sur décision explicite de Lawibrahim. Détail : `docs/automation.md` et `docs/reports.md`.
 
 ## Les fichiers de suivi
 
@@ -110,7 +128,7 @@ Sayrhazi/      # noyau : core, runtimes/opencode, engine, cli, tests, docs
 MonProjet/     # projet : code + .opencode/ + AGENTS.md
 ```
 
-Chaque projet possède sa propre copie de `.opencode/agent/` (`sayrhazi.yaml`, `workflow.yaml`, `opencode.json`, `resume/`, `history/`, `features/`, `state/` local à ignorer par git). Le runtime (watcher, serveur, dashboard) est servi depuis le noyau Sayrhazi installé. `.opencode/workflow.yaml` décrit le parcours déclaratif (étapes `build-back`, `build-front`, `review`, `security`, `visual_qa`, `rework`, `rework_qa`, `rework_front` ; déclencheurs et conditions) : la construction reste orchestrée par l'humain, les transitions de review, sécurité, QA et reprise sont automatiques. Les rapports et historiques ne sont jamais partagés entre projets. Les agents ne supposent jamais le nom du projet : ils lisent `.opencode/sayrhazi.yaml`.
+Chaque projet possède sa propre copie de `.opencode/agent/` (`sayrhazi.yaml`, `workflow.yaml`, `opencode.json`, `resume/`, `history/`, `features/`, `state/` local à ignorer par git). Le runtime (watcher, serveur, dashboard) est servi depuis le noyau Sayrhazi installé. `.opencode/workflow.yaml` décrit le parcours déclaratif (étapes `build-back`, `build-front`, `qa_frontend`, `review`, `security`, `visual_qa`, `rework`, `rework_qa`, `rework_front` ; déclencheurs et conditions) : la construction reste orchestrée par l'humain, les transitions de review, sécurité, QA et reprise sont automatiques. Les rapports et historiques ne sont jamais partagés entre projets. Les agents ne supposent jamais le nom du projet : ils lisent `.opencode/sayrhazi.yaml`.
 
 Par défaut, `opencode.json` demande `question` et `external_directory` en mode `ask` (modals natives d'OpenCode) ; `sayrhazi update` ajoute ces clés si elles sont absentes (sans écraser les vôtres) et crée `opencode.json` selon le template du noyau.
 

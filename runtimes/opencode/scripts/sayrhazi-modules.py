@@ -20,6 +20,11 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Optional
 
+
+# Controle -> agent qui le produit (affichage de la prochaine action manuelle).
+CONTROL_AGENTS = {"review": "reviewer", "security": "security",
+                  "visual_qa": "qa", "integrated": "qa"}
+
 _here = Path(__file__).resolve().parent
 if str(_here) not in sys.path:
     sys.path.insert(0, str(_here))
@@ -199,28 +204,55 @@ def lock_info(project_root: Path):
 def read_plan_scope(project_root: Path) -> tuple[str | None, dict]:
     path = project_root / ".opencode" / "resume" / "plan.txt"
     try:
-        text = path.read_text(encoding="utf-8", errors="replace").lstrip("﻿")
+        text = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
     except OSError:
         return None, {}
     scope = None
     controls: dict = {}
+    known = ("review", "security", "visual_qa", "integrated")
     scope_match = re.search(r"^\s*scope\s*:\s*(\S+)", text, re.MULTILINE | re.IGNORECASE)
     if scope_match:
         scope = scope_match.group(1).strip()
     for line in text.splitlines():
-        m = re.match(r"^\s{2}(\w+)\s*:\s*(\S+)", line)
-        if m and m.group(1) in ("review", "security", "visual_qa", "integrated"):
-            controls[m.group(1)] = m.group(2).strip()
+        # Forme du contrat : controls: {review: OK, security: En attente, ...}
+        inline = re.match(r"^\s*controls\s*:\s*\{(.*)\}\s*$", line, re.IGNORECASE)
+        if inline:
+            for part in inline.group(1).split(","):
+                if ":" not in part:
+                    continue
+                key, _, value = part.partition(":")
+                key, value = key.strip(), value.strip()
+                if key in known:
+                    controls.setdefault(key, value)
+            continue
+        # Forme bloc historique : lignes indentees `review: OK` (valeur a espaces acceptee).
+        m = re.match(r"^\s{2}(\w+)\s*:\s*(\S.*?)\s*$", line)
+        if m and m.group(1) in known:
+            controls.setdefault(m.group(1), m.group(2).strip())
     return scope, controls
 
 
 def read_archived_task_ids(project_root: Path) -> set:
-    path = project_root / ".opencode" / "history" / "fullstack-log.md"
+    """Tâches archivées : journal fullstack et archives `features/*.md`."""
+    ids: set = set()
+    log = project_root / ".opencode" / "history" / "fullstack-log.md"
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = log.read_text(encoding="utf-8", errors="replace")
+        ids.update(re.findall(r"^## Tâche (\S+)$", text, re.MULTILINE))
     except OSError:
-        return set()
-    return set(re.findall(r"^## Tâche (\S+)$", text, re.MULTILINE))
+        pass
+    features = project_root / ".opencode" / "features"
+    if features.is_dir():
+        for path in features.glob("*.md"):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            match = (re.search(r"^task_id:\s*(\S+)", text, re.MULTILINE)
+                     or re.search(r"^#\s+(\S+)", text, re.MULTILINE))
+            if match:
+                ids.add(match.group(1))
+    return ids
 
 
 SESSION_DB_PARTS = (".local", "share", "opencode", "opencode.db")
@@ -467,6 +499,55 @@ def esc(text: str) -> str:
     return html.escape(str(text or ""))
 
 
+def agent_color(project_root: Path, agent_file: str) -> str:
+    """Couleur d'identite de l'agent (frontmatter `color:` de sa fiche), ou ''."""
+    name = agent_file if str(agent_file).endswith(".md") else f"{agent_file}.md"
+    path = Path(project_root) / ".opencode" / "agent" / name
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[:20]:
+            match = re.match(r"^color:\s*[\"']?(#[0-9A-Fa-f]{6})[\"']?\s*$", line)
+            if match:
+                return match.group(1).upper()
+    except OSError:
+        pass
+    return ""
+
+
+def read_next_agent(project_root: Path) -> str:
+    """Prochain agent a lancer manuellement : reprise en attente, puis plan.
+
+    Retourne '-' si aucune action manuelle n'est indiquee.
+    """
+    state: dict = {}
+    try:
+        state = json.loads((project_root / ".opencode" / "state"
+                            / "reprise-state.json").read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        state = {}
+    entry = None
+    for _rid, item in sorted((state or {}).items()):
+        if isinstance(item, dict) and item.get("status") == "pending":
+            entry = item
+    if entry:
+        agents = [str(a) for a in entry.get("agents") or [] if a]
+        controls = [CONTROL_AGENTS.get(str(c).lower(), "")
+                    for c in entry.get("controls") or []]
+        names = agents + [c for c in controls if c and c not in agents]
+        if names:
+            return ", ".join(names)
+    try:
+        text = (project_root / ".opencode" / "resume" / "plan.txt").read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return "-"
+    match = re.search(r"^\s*next_agents\s*:\s*\[(.*?)\]", text, re.MULTILINE | re.IGNORECASE)
+    if match:
+        names = [n.strip() for n in match.group(1).split(",") if n.strip()]
+        if names:
+            return ", ".join(names)
+    return "-"
+
+
 def build_dashboard_data(project_root: Path) -> dict:
     state = read_state_minimal(project_root)
     task_id = str(state.get("task_id") or "-")
@@ -577,6 +658,7 @@ def build_dashboard_data(project_root: Path) -> dict:
         agents.append({
             "agent_file": agent_file,
             "role": role,
+            "color": agent_color(project_root, agent_file),
             "sid": sid,
             "origine": origine,
             "titre": titre,
@@ -600,6 +682,7 @@ def build_dashboard_data(project_root: Path) -> dict:
         "scope": scope or "non déclaré",
         "controls": controls,
         "archived": sorted(archived),
+        "next_agent": read_next_agent(project_root),
         "root": str(project_root),
         "agents": agents,
         "running": running,

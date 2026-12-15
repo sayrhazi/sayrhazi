@@ -20,8 +20,8 @@ VERSION_RE = re.compile(r"^## (\d+\.\d+\.\d+)(?:\s+-.*)?$", re.MULTILINE)
 
 
 def top_version(changelog: str) -> str | None:
-    """Version de la première section `## X.Y.Z` du changelog."""
-    match = VERSION_RE.search(changelog)
+    """Version de la première section `## X.Y.Z` du changelog (BOM toléré)."""
+    match = VERSION_RE.search(changelog.lstrip("\ufeff"))
     return match.group(1) if match else None
 
 

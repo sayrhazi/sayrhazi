@@ -62,7 +62,7 @@ a:hover {
 
 .sidebar-header h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.6rem;
   color: var(--accent);
 }
 
@@ -158,17 +158,25 @@ a:hover {
 /* Main content */
 .main {
   margin-left: 260px;
-  padding: 1rem;
+  padding: 0 1rem 1rem;
   height: 100vh;
   overflow-y: auto;
 }
 
+/* Header toujours visible : le contenu des vues défile dessous, les contrôles
+   du watcher restent accessibles sans scroller. */
 .main-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--bg);
+  padding: 1rem 0;
   margin-bottom: 1rem;
-  padding-bottom: 1rem;
   border-bottom: 1px solid #334155;
 }
 
@@ -283,6 +291,33 @@ a:hover {
   font-size: 1.25rem;
   font-weight: bold;
   color: var(--text);
+}
+
+/* Pastilles compactes des cartes Contrôles / Archivé (détail en infobulle) */
+.card .ctl {
+  display: inline-block;
+  margin: 0 0.25rem 0.25rem 0;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.ctl-ok { color: #86efac; background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(34, 197, 94, 0.4); }
+.ctl-ko { color: #fca5a5; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); }
+.ctl-wait { color: #fcd34d; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4); }
+.ctl-off { color: var(--muted); background: rgba(148, 163, 184, 0.1); border: 1px solid #334155; }
+
+.archived-count {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin-right: 0.4rem;
+}
+
+.archived-last {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--muted);
 }
 
 /* Carte Watcher : mise en valeur */
@@ -602,6 +637,90 @@ td.etat {
   font-size: 0.82rem;
   color: var(--muted);
   text-align: right;
+}
+
+/* Parent unique de message : colonne pastille + colonne contenu (bulle et
+   fragments). Les fragments partagent le meme bord gauche. */
+.chat-row {
+  display: flex;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.chat-row--user {
+  justify-content: flex-end;
+  align-items: flex-end;
+}
+
+.chat-row--agent {
+  align-items: flex-end;
+}
+
+.chat-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-col--user {
+  align-items: flex-end;
+}
+
+.chat-col--agent {
+  flex: 1;
+  align-items: stretch;
+}
+
+/* Monogramme de pied de bulle : U pour l'utilisateur, initiales colorees pour
+   l'agent (--agent vient de la couleur declaree dans sa fiche). */
+.avatar {
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-size: 0.6rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  border: 1px solid #334155;
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--muted);
+}
+
+.avatar-agent {
+  color: var(--agent, var(--accent));
+  border-color: color-mix(in srgb, var(--agent, var(--accent)) 50%, transparent);
+  background: color-mix(in srgb, var(--agent, var(--accent)) 15%, transparent);
+}
+
+.avatar-user {
+  color: var(--muted);
+  /* Aligne le U sur la bulle, au-dessus de la ligne heure/copy/revert
+     (même principe que la pastille agent en fin de réponse). */
+  margin-bottom: 23px;
+}
+
+/* Une seule pastille visible : sur le dernier bloc de la conversation tant que
+   la série n'est pas terminée, et en fin de chaque série. Les autres gardent la
+   colonne réservée (visibility) sans décaler les fragments. */
+.chat-row--agent .avatar-agent {
+  visibility: hidden;
+}
+
+.chat-row--agent.chat-row--series-end .avatar-agent,
+.chat-row--agent.is-last-avatar .avatar-agent {
+  visibility: visible;
+}
+
+/* Réponse terminée : la pastille remonte au niveau de la bulle, au-dessus du
+   pied modèle/durée (réglage demandé). Pendant la réponse, elle reste au ras
+   du dernier fragment. */
+.chat-row--agent.chat-row--series-end .avatar-agent {
+  margin-bottom: 20.6px;
 }
 
 .chat-time {

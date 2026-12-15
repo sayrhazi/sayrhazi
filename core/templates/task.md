@@ -12,6 +12,12 @@ visual_qa_required: false
 design_required: false
 # scope: frontend | backend | fullstack
 scope: backend
+# frontend_qa: avant_backend | apres_integration | non_requise
+frontend_qa: non_requise
+# correction_agent: role(s) designes par le triage Lawibrahim apres un verdict non conforme
+# controls_to_replay: [review, security, visual_qa, integrated]
+# reprise: jeton stable de la decision (ex. R-FEATURE-001-1), consomme une seule fois
+reprise: R-FEATURE-001-1
 acceptance_criteria:
   - Critère observable 1.
   - Critère observable 2.

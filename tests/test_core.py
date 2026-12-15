@@ -473,11 +473,28 @@ class TestFullstackWatcher(unittest.TestCase):
                 encoding="utf-8")
             self.assertIsNotNone(w.fullstack_complete(p))
 
+    def test_fullstack_frontend_done_et_checklist(self):
+        w = self._watcher()
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as tmp:
+            p = _P(tmp) / "fullstack.txt"
+            p.write_text(
+                "task_id: F-1\nscope: fullstack\nstatus: EN COURS\n\n"
+                "## Étape frontend - Ali\nagent: build-front\nstage_status: TERMINÉ\n"
+                "checklist: {tokens-sources: KO}\n\n"
+                "## Étape backend - Bamse\nagent: build-back\nstage_status: EN COURS\n",
+                encoding="utf-8")
+            done = w.fullstack_frontend_done(p)
+            self.assertEqual(done["status"], "TERMINÉ")
+            self.assertEqual(done["checklist"], {"tokens-sources": "KO"})
+            self.assertIsNone(w.fullstack_complete(p))
+
     def test_fullstack_surveille_avec_backend(self):
         w = self._watcher()
         names = w.watched_reports([{"trigger": {"report": "backend.txt"}},
                                    {"trigger": {"report": "review.txt"}}])
-        self.assertEqual(names, ["backend.txt", "fullstack.txt", "review.txt"])
+        self.assertEqual(names, ["backend.txt", "fullstack.txt", "plan.txt", "review.txt"])
 
 
 class TestArchive(unittest.TestCase):
@@ -1050,7 +1067,7 @@ class TestWorkflow(unittest.TestCase):
             encoding="utf-8")
         data = self._load("runtimes/opencode/templates/workflow.yaml")
         self.assertEqual([s["id"] for s in data["stages"]],
-                         ["build-back", "build-front", "review", "security",
+                         ["build-back", "build-front", "qa_frontend", "review", "security",
                           "visual_qa", "rework", "rework_qa", "rework_front"])
         self.assertEqual(text.count("report: backend.txt"), 3)
         for obsolete in ("build.txt", "design.txt", "id: implementation", "agent: builder"):
@@ -1202,7 +1219,7 @@ class TestWatcherEngine(unittest.TestCase):
         self.assertIsNone(err, err)
         usable, notes = w.select_auto_stages(cfg)
         self.assertEqual([s["id"] for s in usable],
-                         ["review", "security", "visual_qa", "rework", "rework_qa", "rework_front"])
+                         ["qa_frontend", "review", "security", "visual_qa", "rework", "rework_qa", "rework_front"])
         self.assertEqual(notes, [])
 
     def test_eligibilite(self):
@@ -1317,7 +1334,7 @@ class TestWatcherEngine(unittest.TestCase):
         self.assertEqual(st["workflow"]["running_agents"], [])
 
 
-    def test_rework_route_par_proprietaire(self):
+    def test_rework_route_par_decision_du_plan(self):
         w = self._watcher()
         cfg = {"stages": [
             {"id": "rework", "agent": "build-back", "auto": True,
@@ -1325,13 +1342,186 @@ class TestWatcherEngine(unittest.TestCase):
         trig = {"review.txt": {"task_id": "F-1", "status": "CORRECTIONS NÉCESSAIRES",
                                "mtime": 100.0, "next": "build-front"}}
         got = w.eligible_transitions(cfg, trig, {}, {})
+        self.assertEqual(got[0][0]["agent"], "architect")
+        # Decision fraiche du plan : le plan est plus recent que le verdict.
+        trig["plan.txt"] = {"task_id": "F-1", "status": "À IMPLÉMENTER", "mtime": 150.0,
+                            "next": "build-front", "nexts": ["build-front"]}
+        got = w.eligible_transitions(cfg, trig, {}, {})
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0][0]["agent"], "build-front")
         self.assertIn("build-front", got[0][2])
-        trig_defaut = {"review.txt": {"task_id": "F-1", "status": "CORRECTIONS NÉCESSAIRES",
-                                      "mtime": 100.0}}
-        got = w.eligible_transitions(cfg, trig_defaut, {}, {})
-        self.assertEqual(got[0][0]["agent"], "build-back")
+        # Decision multi-proprietaires : une entree par agent decide.
+        trig["plan.txt"]["nexts"] = ["build-front", "build-back"]
+        got = w.eligible_transitions(cfg, trig, {}, {})
+        self.assertEqual(sorted(g[0]["agent"] for g in got), ["build-back", "build-front"])
+        # Decision « rejeu seul » (aucun agent) : plus de rework lance.
+        trig["plan.txt"]["nexts"] = []
+        self.assertEqual(w.eligible_transitions(cfg, trig, {}, {}), [])
+        # Decision perimee (plan plus ancien que le verdict) : retour au triage.
+        trig["plan.txt"]["nexts"] = ["build-front"]
+        trig["plan.txt"]["mtime"] = 50.0
+        got = w.eligible_transitions(cfg, trig, {}, {})
+        self.assertEqual(got[0][0]["agent"], "architect")
+
+    def test_rejeu_par_decision_du_plan(self):
+        w = self._watcher()
+        cfg = {"stages": [{"id": "review", "agent": "reviewer", "auto": True,
+                           "trigger": {"report": "backend.txt", "status": "TERMINÉ"}}]}
+        triggers = {
+            "backend.txt": {"task_id": "F-1", "status": "TERMINÉ", "mtime": 100.0},
+            "review.txt": {"task_id": "F-1", "status": "VALIDÉ AVEC RÉSERVES", "mtime": 200.0},
+            "plan.txt": {"task_id": "F-1", "status": "À IMPLÉMENTER", "mtime": 300.0,
+                         "nexts": [], "replay": ["review"]},
+        }
+        outputs = {"review.txt": {"task_id": "F-1", "mtime": 200.0}}
+        # Anti-double : le verdict existe deja et couvre le declencheur.
+        self.assertEqual(w.eligible_transitions(cfg, triggers, {}, outputs), [])
+        self.assertEqual(w.replay_invalidation(triggers, outputs), {"review"})
+        got = w.eligible_transitions(cfg, triggers, {}, outputs,
+                                     invalidate=w.replay_invalidation(triggers, outputs))
+        self.assertEqual([s["id"] for s, _, _ in got], ["review"])
+        # Correction decidee mais pas encore livree : pas de rejeu.
+        triggers["plan.txt"]["nexts"] = ["build-back"]
+        self.assertEqual(w.replay_invalidation(triggers, outputs), set())
+        outputs["backend.txt"] = {"task_id": "F-1", "mtime": 350.0}
+        self.assertEqual(w.replay_invalidation(triggers, outputs), {"review"})
+        # Nouveau verdict apres la decision : triage a refaire, pas de rejeu.
+        triggers["review.txt"]["mtime"] = 400.0
+        outputs["review.txt"]["mtime"] = 400.0
+        self.assertEqual(w.replay_invalidation(triggers, outputs), set())
+
+    def test_snapshot_transmet_les_champs_de_decision(self):
+        import tempfile
+        from pathlib import Path as _P
+        w = self._watcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            resume = _P(tmp) / ".opencode" / "resume"
+            resume.mkdir(parents=True)
+            (resume / "plan.txt").write_text(
+                "task_id: F-1\nagent: architect\nstatus: À IMPLÉMENTER\n"
+                "controls: {review: KO}\n"
+                "completed_at: \"2026-12-14T09:01:38+00:00\"\n"
+                "reprise: R-F-1-1\nnext_agents: [build-front]\ncontrols_to_replay: [review]\n",
+                encoding="utf-8")
+            triggers, _ = w.build_snapshot(resume, ["plan.txt"])
+            plan = triggers["plan.txt"]
+            self.assertEqual(plan["reprise"], "R-F-1-1")
+            self.assertEqual(plan["nexts"], ["build-front"])
+            self.assertEqual(plan["replay"], ["review"])
+            self.assertEqual(plan["controls"], {"review": "KO"})
+            self.assertEqual(plan["completed_at"], "2026-12-14T09:01:38+00:00")
+
+    def test_reprise_consommee_persiste(self):
+        import os
+        import tempfile
+        from pathlib import Path as _P
+        w = self._watcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            resume = root / ".opencode" / "resume"
+            resume.mkdir(parents=True)
+            plan = {"task_id": "F-1", "status": "À IMPLÉMENTER", "mtime": 100.0,
+                    "completed_at": "2026-12-14T09:01:38+00:00",
+                    "reprise": "R-F-1-1", "nexts": [], "replay": ["review"]}
+            triggers = {"plan.txt": plan}
+            outputs = {"review.txt": {"task_id": "F-1", "mtime": 50.0}}
+            entry = w.track_reprise(root, triggers, outputs)
+            self.assertEqual(entry["status"], "pending")
+            self.assertEqual(entry["phase"], "rejeu")
+            self.assertEqual(entry["plan_completed_at"], "2026-12-14T09:01:38+00:00")
+            report = resume / "review.txt"
+            report.write_text("task_id: F-1\nagent: reviewer\nstatus: VALIDÉ AVEC RÉSERVES\n"
+                              'completed_at: "2026-12-14T10:00:00+00:00"\nsummary: X.\n',
+                              encoding="utf-8")
+            os.utime(report, (200, 200))
+            outputs["review.txt"]["mtime"] = 200.0
+            entry = w.track_reprise(root, triggers, outputs)
+            self.assertEqual(entry["status"], "done")
+            self.assertEqual(entry["phase"], "clos")
+            self.assertEqual(entry["delivered"]["review"]["report"], "review.txt")
+            self.assertEqual(entry["delivered"]["review"]["agent"], "reviewer")
+            self.assertEqual(entry["delivered"]["review"]["status"], "VALIDÉ AVEC RÉSERVES")
+            # Le plan est re-edite : une reprise livree ne se relance plus.
+            plan["mtime"] = 300.0
+            self.assertEqual(w.track_reprise(root, triggers, outputs)["status"], "done")
+            self.assertEqual(w.load_reprise_state(root)["R-F-1-1"]["status"], "done")
+            # Historique d'audit des lancements
+            w.record_reprise_attempt(root, "R-F-1-1", "build-front", "interrupted")
+            attempts = w.load_reprise_state(root)["R-F-1-1"]["attempts"]
+            self.assertEqual(attempts[-1]["agent"], "build-front")
+            self.assertEqual(attempts[-1]["outcome"], "interrupted")
+
+    def test_validate_reprise_state_signale(self):
+        import tempfile
+        from pathlib import Path as _P
+        w = self._watcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            w.save_reprise_state(root, {"R-X-1": {
+                "status": "pending",
+                "decision_at": w._ts_to_iso(100.0),
+                "observed_at": w._ts_to_iso(150.0),
+                "plan_completed_at": w._ts_to_iso(200.0),
+                "delivered": {"review": {"report": "review.txt", "agent": "qa",
+                                         "completed_at": w._ts_to_iso(50.0)}},
+                "attempts": [{"agent": "qa", "launched_at": w._ts_to_iso(300.0),
+                              "outcome": "bizarre"}]}})
+            notes = w.validate_reprise_state(root)
+            joined = " ".join(notes)
+            self.assertIn("anterieur a plan_completed_at", joined)
+            self.assertIn("non posterieur a decision_at", joined)
+            self.assertIn("outcome", joined)
+            self.assertIn("lancement posterieur", joined)
+
+    def test_reprise_superdedee_et_reserves(self):
+        import tempfile
+        from pathlib import Path as _P
+        w = self._watcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            plan = {"task_id": "F-1", "status": "À IMPLÉMENTER", "mtime": 100.0,
+                    "reprise": "R-F-1-2", "nexts": ["build-back"], "replay": ["review"]}
+            triggers = {"plan.txt": plan,
+                        "review.txt": {"task_id": "F-1", "mtime": 150.0}}
+            entry = w.track_reprise(root, triggers, {})
+            self.assertTrue(entry.get("superseded"), entry)
+            self.assertEqual(entry["status"], "done")
+            # Changement de contenu sous le meme jeton = nouvelle decision.
+            plan["mtime"] = 200.0
+            plan["nexts"] = ["build-front"]
+            entry = w.track_reprise(root, triggers, {})
+            self.assertEqual(entry["status"], "pending")
+            self.assertEqual(entry["agents"], ["build-front"])
+            # Reserves acceptees : Lawibrahim passe les controles a OK.
+            plan["controls"] = {"review": "OK"}
+            self.assertTrue(w.track_reprise(root, triggers, {}).get("accepted"))
+
+    def test_routage_et_rejeu_avec_reprise(self):
+        w = self._watcher()
+        cfg = {"stages": [{"id": "rework", "agent": "build-back", "auto": True,
+                           "trigger": {"report": "review.txt",
+                                       "status": "CORRECTIONS NÉCESSAIRES"}}]}
+        triggers = {"review.txt": {"task_id": "F-1", "status": "CORRECTIONS NÉCESSAIRES",
+                                   "mtime": 100.0},
+                    "plan.txt": {"task_id": "F-1", "mtime": 150.0}}
+        pending_front = {"status": "pending", "task_id": "F-1", "agents": ["build-front"],
+                         "controls": ["review"], "decision_at": w._ts_to_iso(150.0)}
+        got = w.eligible_transitions(cfg, triggers, {}, {}, reprise=pending_front)
+        self.assertEqual(got[0][0]["agent"], "build-front")
+        self.assertEqual(w.eligible_transitions(cfg, triggers, {}, {},
+                                                reprise=dict(pending_front, agents=[])), [])
+        done = dict(pending_front, status="done")
+        self.assertEqual(w.eligible_transitions(cfg, triggers, {}, {}, reprise=done), [])
+        got = w.eligible_transitions(cfg, triggers, {}, {},
+                                     reprise=dict(done, superseded=True))
+        self.assertEqual(got[0][0]["agent"], "architect")
+        outputs = {"review.txt": {"task_id": "F-1", "mtime": 120.0},
+                   "frontend.txt": {"task_id": "F-1", "mtime": 160.0}}
+        self.assertEqual(w.replay_invalidation(triggers, outputs, pending_front), {"review"})
+        outputs["frontend.txt"]["mtime"] = 140.0  # correction pas encore livree
+        self.assertEqual(w.replay_invalidation(triggers, outputs, pending_front), set())
+        outputs["frontend.txt"]["mtime"] = 160.0
+        self.assertEqual(w.replay_invalidation(triggers, outputs, done), set())
 
     def test_next_agents_parse(self):
         w = self._watcher()
@@ -1364,6 +1554,127 @@ class TestWatcherEngine(unittest.TestCase):
             self.assertEqual(w.load_counters(root),
                              {"rework:F-1": {"count": 2,
                                              "sources": {"frontend/src/x.ts": "abc"}}})
+
+    def test_checklist_obligatoire_bloque(self):
+        w = self._watcher()
+        self.assertEqual(w.report_checklist("x\nchecklist: {a: OK, b: KO}\n"),
+                         {"a": "OK", "b": "KO"})
+        import shutil
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            opencode = root / ".opencode"
+            shutil.copytree(ROOT / "core" / "skills" / "design" / "design-foundations",
+                            opencode / "skills" / "design" / "design-foundations")
+            (opencode / "sayrhazi.yaml").write_text(
+                "skills:\n  mode: manuel\n  enabled: [design-foundations]\n", encoding="utf-8")
+            (opencode / "resume").mkdir()
+            (opencode / "resume" / "plan.txt").write_text(
+                "task_id: F-1\nagent: architect\nstatus: VALIDÉ\nskills: [design-foundations]\n",
+                encoding="utf-8")
+            self.assertEqual(w.checklist_blocks(root, {"tokens-sources": "KO"}, "TERMINÉ"),
+                             ["tokens-sources"])
+            self.assertEqual(w.checklist_blocks(root, {"tokens-sources": "KO"}, "BLOQUÉ"), [])
+            self.assertEqual(w.checklist_blocks(root, {"tokens-sources": "OK"}, "TERMINÉ"), [])
+
+    def test_prune_rapports_perimes(self):
+        w = self._watcher()
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            features = root / ".opencode" / "features"
+            features.mkdir(parents=True)
+            (features / "feature-001-x.md").write_text("# FEATURE-001 - X\n", encoding="utf-8")
+            triggers = {"plan.txt": {"task_id": "FEATURE-002"},
+                        "backend.txt": {"task_id": "FEATURE-002"},
+                        "review.txt": {"task_id": "FEATURE-001"},
+                        "qa.txt": {"task_id": "FEATURE-009"}}
+            notes = w.prune_stale_triggers(triggers, root)
+            self.assertIn("backend.txt", triggers)
+            self.assertNotIn("review.txt", triggers)  # archivee
+            self.assertNotIn("qa.txt", triggers)      # perimee
+            self.assertEqual(len(notes), 2)
+
+    def test_conditions_plan_prime_sur_yaml(self):
+        w = self._watcher()
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            opencode = root / ".opencode"
+            (opencode / "resume").mkdir(parents=True)
+            (opencode / "sayrhazi.yaml").write_text(
+                "quality:\n  visual_qa_required: true\n  security_audit_required_by_default: true\n",
+                encoding="utf-8")
+            plan = opencode / "resume" / "plan.txt"
+            # Defauts projet quand le plan se tait.
+            self.assertTrue(w.read_conditions(root)["visual_qa_required"])
+            self.assertTrue(w.read_conditions(root)["security_required"])
+            # controls_required fait foi.
+            plan.write_text("task_id: F-1\ncontrols_required: [review]\n", encoding="utf-8")
+            conditions = w.read_conditions(root)
+            self.assertFalse(conditions["visual_qa_required"])
+            self.assertFalse(conditions["security_required"])
+            # Sinon controls, avec « Non requis ».
+            plan.write_text("task_id: F-1\ncontrols: {visual_qa: Non requis, security: OK}\n",
+                            encoding="utf-8")
+            conditions = w.read_conditions(root)
+            self.assertFalse(conditions["visual_qa_required"])
+            self.assertTrue(conditions["security_required"])
+
+    def test_consommation_generalisee(self):
+        import os
+        import tempfile
+        from pathlib import Path as _P
+        w = self._watcher()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _P(tmp)
+            resume = root / ".opencode" / "resume"
+            resume.mkdir(parents=True)
+            report = resume / "backend.txt"
+            report.write_text("task_id: F-1\nagent: build-back\nstatus: TERMINÉ\n"
+                              'completed_at: "2026-12-14T10:00:00+00:00"\nsummary: X.\n',
+                              encoding="utf-8")
+            first = w.meaningful_hash(report)
+            report.write_text(report.read_text(encoding="utf-8").replace(
+                "2026-12-14T10:00:00", "2026-12-14T11:00:00"), encoding="utf-8")
+            self.assertEqual(w.meaningful_hash(report), first)  # doublon absorbé
+            report.write_text(report.read_text(encoding="utf-8").replace(
+                "summary: X.", "summary: Y."), encoding="utf-8")
+            self.assertNotEqual(w.meaningful_hash(report), first)
+            # Contenu initial restauré : la clé de consommation reste stable.
+            report.write_text("task_id: F-1\nagent: build-back\nstatus: TERMINÉ\n"
+                              'completed_at: "2026-12-14T10:00:00+00:00"\nsummary: X.\n',
+                              encoding="utf-8")
+            triggers = {"plan.txt": {"task_id": "F-1", "mtime": 10.0},
+                        "backend.txt": {"task_id": "F-1", "status": "TERMINÉ", "mtime": 20.0}}
+            stage = {"id": "review", "agent": "reviewer",
+                     "trigger": {"report": "backend.txt", "status": "TERMINÉ"}}
+            found = [(stage, "F-1", "prêt")]
+            kept, keys = w.consumption_cycle(root, triggers, found, set())
+            self.assertEqual(len(kept), 1)
+            ckey = list(keys.values())[0]
+            # Échec : tentative comptée, relance tant que < 3.
+            w.record_consumption(root, keys, [("k1", stage, "F-1", "prêt")], set(), triggers)
+            entry = w.load_state_data(root)["consumed"][ckey]
+            self.assertEqual((entry["status"], entry["attempts"]), ("attempted", 1))
+            # Livraison retrouvée (rapport de sortie postérieur au déclencheur) : consommée.
+            review = resume / "review.txt"
+            review.write_text("task_id: F-1\nagent: reviewer\nstatus: VALIDÉ\n"
+                              'completed_at: "2026-12-14T12:00:00+00:00"\nsummary: OK.\n',
+                              encoding="utf-8")
+            os.utime(review, (30, 30))
+            self.assertEqual(w.consumption_cycle(root, triggers, found, set())[0], [])
+            # Plafond : 3 tentatives sans livraison -> escalade.
+            data = w.load_state_data(root)
+            data["consumed"][ckey].update({"status": "attempted", "attempts": 3})
+            w.save_state_data(root, data)
+            os.utime(review, (15, 15))
+            escalated = set()
+            self.assertEqual(w.consumption_cycle(root, triggers, found, escalated)[0], [])
+            self.assertIn(ckey, escalated)
 
     def test_call_timeout_config(self):
         w = self._watcher()
@@ -1437,7 +1748,7 @@ class TestConditions(unittest.TestCase):
         w = self._watcher()
         data = self._cfg()
         usable, _ = w.select_auto_stages(data)
-        self.assertEqual([s["id"] for s in usable], ["review", "security", "visual_qa", "rework", "rework_qa", "rework_front"])
+        self.assertEqual([s["id"] for s in usable], ["qa_frontend", "review", "security", "visual_qa", "rework", "rework_qa", "rework_front"])
         cfg = {"stages": usable}
         build = {"backend.txt": {"task_id": "F-1", "status": "TERMINÉ", "mtime": 100.0, "hash": "h"}}
         off = {"security_required": False, "visual_qa_required": False, "design_required": False}
@@ -1445,7 +1756,25 @@ class TestConditions(unittest.TestCase):
                          ["review"])
         on = {"security_required": True, "visual_qa_required": True, "design_required": False}
         got = sorted(s["id"] for s, _, _ in w.eligible_transitions(cfg, build, on, {}))
-        self.assertEqual(got, ["review", "security", "visual_qa"])
+        self.assertEqual(got, ["review"])
+        # Review acceptee : la securite peut suivre (elle est requise).
+        build_review = dict(build, **{"review.txt": {"task_id": "F-1", "status": "VALIDÉ",
+                                                    "mtime": 200.0, "hash": "r"}})
+        review_out = {"review.txt": {"task_id": "F-1", "mtime": 200.0}}
+        got = sorted(s["id"] for s, _, _ in w.eligible_transitions(cfg, build_review, on, review_out))
+        self.assertEqual(got, ["security"])
+        # Audit accepte : la QA integree peut suivre.
+        build_sec = dict(build_review, **{"security.txt": {"task_id": "F-1",
+                                                          "status": "VALIDÉ AVEC RÉSERVES",
+                                                          "mtime": 250.0, "hash": "s"}})
+        sec_out = dict(review_out, **{"security.txt": {"task_id": "F-1", "mtime": 250.0}})
+        got = sorted(s["id"] for s, _, _ in w.eligible_transitions(cfg, build_sec, on, sec_out))
+        self.assertEqual(got, ["visual_qa"])
+        # Un verdict bloquant arrete la chaine : seuls le triage/rework partent.
+        ko = dict(build, **{"review.txt": {"task_id": "F-1", "status": "CORRECTIONS NÉCESSAIRES",
+                                          "mtime": 200.0, "hash": "r"}})
+        got = sorted(s["id"] for s, _, _ in w.eligible_transitions(cfg, ko, on, review_out))
+        self.assertEqual(got, ["rework"])
 
     def test_rework_corrections(self):
         w = self._watcher()
@@ -1464,7 +1793,7 @@ class TestConditions(unittest.TestCase):
                  "review.txt": {"task_id": "F-1", "status": "CORRECTIONS NÉCESSAIRES",
                                 "mtime": 200.0, "hash": "h"}}
         got2 = sorted(s["id"] for s, _, _ in w.eligible_transitions(cfg, trig2, off, outs_frais))
-        self.assertEqual(got2, ["review"])
+        self.assertEqual(got2, ["review", "rework"])
 
     def test_rework_qa_a_completer(self):
         # FEATURE-007 : qa.txt À COMPLÉTER rappelle Bamse (action env
@@ -1485,7 +1814,7 @@ class TestConditions(unittest.TestCase):
                  "qa.txt": {"task_id": "F-1", "status": "À COMPLÉTER",
                             "mtime": 200.0, "hash": "h"}}
         got2 = sorted(s["id"] for s, _, _ in w.eligible_transitions(cfg, trig2, off, outs_frais))
-        self.assertEqual(got2, ["review"])
+        self.assertEqual(got2, ["review", "rework_qa"])
 
     def test_rework_front_sur_qa_corrections(self):
         w = self._watcher()
@@ -1541,28 +1870,20 @@ class TestParallel(unittest.TestCase):
         w = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(w)
         root = _Path(tempfile.mkdtemp())
-        lock = threading.Lock()
-        current = {"n": 0, "max": 0}
+        # Barriere de 3 : chaque branche ne rend la main que si les trois
+        # tournent en meme temps - preuve deterministe, sans seuil de duree.
+        barrier = threading.Barrier(3, timeout=10)
 
         def stub(_root, stage, _task):
-            with lock:
-                current["n"] += 1
-                current["max"] = max(current["max"], current["n"])
-            _time.sleep(0.3)
-            with lock:
-                current["n"] -= 1
+            barrier.wait()
             return True, "ok"
 
         w.trigger_stage = stub
         items = [(f"k{i}", s, "T", f"{s['id']} prêt (T)") for i, s in enumerate(self._stages())]
-        start = _time.time()
         ok, done, failed = w.run_branches(root, items, 3, stub)
-        elapsed = _time.time() - start
         self.assertTrue(ok)
         self.assertEqual(len(done), 3)
         self.assertEqual(failed, [])
-        self.assertEqual(current["max"], 3)
-        self.assertLess(elapsed, 0.9)
 
     def test_plafond_et_echec_isole(self):
         import importlib.util
@@ -1812,6 +2133,66 @@ class TestSession(unittest.TestCase):
         self.assertIn("--title", cmd)
         self.assertEqual(cmd[:4], ["opencode", "run", "--agent", "hadji"])
         self.assertEqual(cmd[-1], "prompt")
+
+    def test_couleur_agent_depuis_fiche(self):
+        m = self._modules("sayrhazi_modules_color")
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = Path(tmp) / ".opencode" / "agent"
+            agent.mkdir(parents=True)
+            (agent / "ali.md").write_text('---\ndescription: x\ncolor: "#3B82F6"\n---\n',
+                                          encoding="utf-8")
+            self.assertEqual(m.agent_color(Path(tmp), "ali"), "#3B82F6")
+            (agent / "bamse.md").write_text("---\ncolor: #22C55E\n---\n", encoding="utf-8")
+            self.assertEqual(m.agent_color(Path(tmp), "bamse"), "#22C55E")
+            self.assertEqual(m.agent_color(Path(tmp), "inconnu"), "")
+
+    def test_next_agent_affiche(self):
+        m = self._modules("sayrhazi_modules_next")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / ".opencode" / "state"
+            state.mkdir(parents=True)
+            self.assertEqual(m.read_next_agent(root), "-")
+            resume = root / ".opencode" / "resume"
+            resume.mkdir()
+            (resume / "plan.txt").write_text("next_agents: [build-back]\n", encoding="utf-8")
+            self.assertEqual(m.read_next_agent(root), "build-back")
+            (state / "reprise-state.json").write_text(
+                '{"R-1": {"status": "pending", "agents": [], "controls": ["review"]}}',
+                encoding="utf-8")
+            self.assertEqual(m.read_next_agent(root), "reviewer")
+            (state / "reprise-state.json").write_text(
+                '{"R-1": {"status": "done", "agents": ["build-front"]}}', encoding="utf-8")
+            self.assertEqual(m.read_next_agent(root), "build-back")
+
+    def test_cartes_controles_et_archive(self):
+        m = self._modules("sayrhazi_modules_cards")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            resume = root / ".opencode" / "resume"
+            resume.mkdir(parents=True)
+            (resume / "plan.txt").write_text(
+                "task_id: F-1\nscope: fullstack\n"
+                "controls: {review: OK, security: En attente, visual_qa: Non requis}\n",
+                encoding="utf-8")
+            scope, controls = m.read_plan_scope(root)
+            self.assertEqual(scope, "fullstack")
+            self.assertEqual(controls, {"review": "OK", "security": "En attente",
+                                        "visual_qa": "Non requis"})
+            # Forme bloc historique toujours acceptee.
+            (resume / "plan.txt").write_text(
+                "controls:\n  review: OK\n  integrated: Non requis\n", encoding="utf-8")
+            self.assertEqual(m.read_plan_scope(root)[1],
+                             {"review": "OK", "integrated": "Non requis"})
+            features = root / ".opencode" / "features"
+            features.mkdir(parents=True)
+            (features / "feature-001-x.md").write_text("# FEATURE-001 - X\n", encoding="utf-8")
+            (features / "feature-002-y.md").write_text("task_id: FEATURE-002\n", encoding="utf-8")
+            history = root / ".opencode" / "history"
+            history.mkdir()
+            (history / "fullstack-log.md").write_text("## Tâche FEATURE-009\n", encoding="utf-8")
+            self.assertEqual(m.read_archived_task_ids(root),
+                             {"FEATURE-001", "FEATURE-002", "FEATURE-009"})
 
     def test_lock_perime_aucun_running(self):
         m = self._modules("sayrhazi_modules_stale")

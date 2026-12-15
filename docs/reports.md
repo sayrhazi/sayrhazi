@@ -88,6 +88,15 @@ Le champ optionnel `scope` classe la tâche parmi `frontend`, `backend` ou `full
 
 Un scope invalide est signalé par `validate_task` et par `tunda`/`checker`, sans bloquer l'installation. Absent, le scope est considéré non déclaré (comportement historique inchangé).
 
+### Champs de décision du plan
+
+- `frontend_qa` : `avant_backend` (Zawadi controle l'interface avant Bamse), `apres_integration` (QA reportee apres le backend, jamais comptee comme reussie entre-temps) ou `non_requise`.
+- `correction_agent` (ou `next_agents` en en-tete) : role(s) designes par le triage de Lawibrahim apres un verdict non conforme (`build-front`, `build-back`, les deux). Le watcher route le rework a partir de cette decision, pas du rapport du controleur.
+- `controls_to_replay` : controles a rejouer apres la correction (`review`, `security`, `visual_qa`, `integrated`).
+- `reprise` : jeton stable de la decision (ex. `R-FEATURE-001-1`). Le watcher le consomme une seule fois : une reprise livree n'est plus relancee au redemarrage, meme si le plan est edite ensuite. Un nouveau verdict posterieur a la decision exige une nouvelle reprise (triage).
+
+Ces champs sont valides par `validate_task` (`engine/report.py`).
+
 ## Validation avant transition (8 points)
 
 Avant de déclencher une étape, le moteur vérifie :

@@ -41,7 +41,7 @@ Classe chaque problème `CRITIQUE`, `HAUTE`, `MOYENNE` ou `FAIBLE`, explique l'i
 - scope `frontend` : écris `.opencode/resume/security.txt` en référant `frontend.txt` si l'audit est requis (contrat machine `agent: security`).
 - scope `fullstack` : écris `.opencode/resume/security.txt` en référant `fullstack.txt` (contrat machine `agent: security`). Tu n'audites que la section backend de Bamse. Ton verdict KO bloque la clôture et l'archivage ; Bamse corrige ensuite, puis tu réaudites.
 
-Le rapport contient le nom du projet, la tâche, la version, les vérifications, les problèmes, les corrections recommandées, les limites et un verdict : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES` ou `CORRECTIONS NÉCESSAIRES`. Utilise l'heure système réelle et vérifie le fichier avant de déclarer l'audit terminé.
+Le rapport contient le nom du projet, la tâche, la version, les vérifications, les problèmes, les corrections recommandées, les limites et un verdict : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES` ou `CORRECTIONS NÉCESSAIRES`. Utilise l'heure système réelle et vérifie le fichier avant de déclarer l'audit terminé. En cas de `CORRECTIONS NÉCESSAIRES`, suggère le propriétaire du correctif dans `next_agents` : `build-front` pour un défaut d'interface, `build-back` pour le serveur, `architect` pour un contrat. C'est une suggestion pour le triage de Lawibrahim, pas un ordre de lancement.
 
 Bloc contrat machine (obligatoire) : sans ces lignes exactes en tête de rapport, chacune sur sa propre ligne, sans gras ni puces, l'automatisation refuse le rapport et aucune transition ne se déclenche :
 
@@ -49,6 +49,7 @@ Bloc contrat machine (obligatoire) : sans ces lignes exactes en tête de rapport
 task_id: <recopié tel quel depuis le rapport d'implémentation>
 agent: security
 status: <VALIDÉ | VALIDÉ AVEC RÉSERVES | CORRECTIONS NÉCESSAIRES>
+next_agents: [<build-front | build-back | architect>]   (uniquement si CORRECTIONS NÉCESSAIRES)
 completed_at: "<horodatage ISO 8601 réel, ex. 2026-09-26T10:00:00+04:00>"
 summary: <une phrase>
 ```

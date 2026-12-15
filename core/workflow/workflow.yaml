@@ -28,6 +28,14 @@ stages:
       status: VALIDÉ
     auto: false
 
+  - id: qa_frontend
+    agent: qa
+    condition: frontend_qa_required
+    trigger:
+      report: frontend.txt
+      status: TERMINÉ
+    auto: true
+
   - id: review
     agent: reviewer
     trigger:

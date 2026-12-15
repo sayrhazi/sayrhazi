@@ -91,6 +91,10 @@ CONTROL_STATES = ("OK", "KO", "Non requis", "En attente")
 CONTROL_NAMES = ("review", "security", "visual_qa", "integrated")
 
 
+# Motifs de QA frontend declares par le plan (jamais decides par un agent seul).
+FRONTEND_QA_MODES = ("avant_backend", "apres_integration", "non_requise")
+
+
 def normalize_status(value: object) -> str:
     """`VALIDÉ_AVEC_RÉSERVES` -> `VALIDÉ AVEC RÉSERVES` (casse/espaces normalises)."""
     text = str(value).strip().upper().replace("_", " ")
@@ -265,6 +269,24 @@ def validate_task(data: dict) -> list[str]:
             for role in required:
                 if role not in agents_norm:
                     errors.append(f"scope `{scope}` exige `{role}` dans agents_required")
+    frontend_qa = data.get("frontend_qa")
+    if frontend_qa is not None and str(frontend_qa).strip() not in FRONTEND_QA_MODES:
+        errors.append(f"frontend_qa `{frontend_qa}` invalide (attendu : {list(FRONTEND_QA_MODES)})")
+    correction = data.get("correction_agent")
+    if correction is not None:
+        names = correction if isinstance(correction, list) else [correction]
+        for name in names:
+            if normalize_role(name) not in ROLES:
+                errors.append(f"correction_agent `{name}` inconnu (attendu : {list(ROLES)})")
+    replay = data.get("controls_to_replay")
+    if replay is not None:
+        names = replay if isinstance(replay, list) else [replay]
+        for name in names:
+            if str(name).strip() not in CONTROL_NAMES:
+                errors.append(f"controls_to_replay `{name}` inconnu (attendu : {list(CONTROL_NAMES)})")
+    reprise = data.get("reprise")
+    if reprise is not None and not TASK_ID_RE.match(str(reprise).strip()):
+        errors.append(f"reprise `{reprise}` invalide (jeton stable attendu)")
     controls = data.get("controls")
     if controls is not None:
         if not isinstance(controls, dict):

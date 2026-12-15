@@ -71,6 +71,10 @@ LEGACY_FRONTEND_STATUSES = {"TERMINÉ": ("VALIDÉ",), "VALIDÉ": ("TERMINÉ",)}
 # Rework route par proprietaire : etapes dont l'agent est decide par le
 # rapport (champ `next_agents`), pas par workflow.yaml.
 REWORK_STAGES = ("rework", "rework_qa", "rework_front")
+# Ordre des controles apres la livraison backend : un verdict bloquant arrete
+# la chaine, on ne depense pas l'audit et la QA sur une version qui va changer.
+CONTROL_SEQUENCE = ("review", "security", "visual_qa")
+ACCEPTED_VERDICTS = ("VALIDÉ", "VALIDÉ AVEC RÉSERVES")
 COUNTERS_FILE = "rework-counters.json"
 MAX_REWORK = 3
 EXPECTED_DESTINATAIRE = {
@@ -79,26 +83,41 @@ EXPECTED_DESTINATAIRE = {
     "qa.txt:CORRECTIONS NÉCESSAIRES": "build-front",
 }
 
+# Controle du plan -> rapport qui porte son verdict (le rejeu invalide l'ancien).
+REPLAY_REPORTS = {"review": "review.txt", "security": "security.txt",
+                  "visual_qa": "qa.txt", "integrated": "qa.txt"}
+REPLAY_STAGES = {"integrated": "visual_qa"}
+# Controle -> agent qui le produit (reconciliation de l'etat de reprise).
+CONTROL_AGENTS = {"review": "reviewer", "security": "security",
+                  "visual_qa": "qa", "integrated": "qa"}
+# Vocabulaire ferme des resultats de lancement.
+OUTCOME_VALUES = ("ok", "failed", "interrupted", "timeout", "quota")
 
-def report_next_agents(text: str) -> list[str]:
-    """Destinaires declares par `next_agents: [...]` ou `- role` (roles stables)."""
-    agents: list[str] = []
+
+def report_flow_list(text: str, key: str) -> list[str]:
+    """Valeurs d'un champ liste (`cle: [a, b]` ou lignes `- a`), en minuscules."""
+    values: list[str] = []
     collecting = False
+    pattern = re.compile(r"^" + re.escape(key) + r"\s*:", re.IGNORECASE)
     for raw in text.splitlines():
         stripped = raw.strip()
-        if re.match(r"^next_agents\s*:", stripped, re.IGNORECASE):
+        if pattern.match(stripped):
             collecting = True
-            rest = stripped.split(":", 1)[1].strip()
-            rest = rest.strip("[]")
-            agents.extend(a.strip().strip("'\"") for a in rest.split(",") if a.strip())
+            rest = stripped.split(":", 1)[1].strip().strip("[]")
+            values.extend(v.strip().strip("'\"") for v in rest.split(",") if v.strip())
             continue
         if collecting:
             item = re.match(r"^-\s+(\S+)\s*$", stripped)
             if item:
-                agents.append(item.group(1).strip().strip("'\""))
+                values.append(item.group(1).strip().strip("'\""))
             elif stripped:
                 collecting = False
-    return [a.lower() for a in agents]
+    return [v.lower() for v in values]
+
+
+def report_next_agents(text: str) -> list[str]:
+    """Destinataires declares par `next_agents: [...]` ou `- role` (roles stables)."""
+    return report_flow_list(text, "next_agents")
 
 # Condition déclarée -> cle lue dans sayrhazi.yaml (section quality).
 # design_required n'a pas d'indicateur : Ali reste manuel (Lot 4).
@@ -133,6 +152,29 @@ def isolation_clause(agent: str) -> str:
 
 TASK_RE = re.compile(r"^\s*task_id\s*:\s*(\S+)\s*$", re.MULTILINE | re.IGNORECASE)
 STATUS_RE = re.compile(r"^\s*status\s*:\s*(\S.*?)\s*$", re.MULTILINE | re.IGNORECASE)
+CHECKLIST_RE = re.compile(r"^\s*checklist\s*:\s*\{(.*)\}\s*$", re.MULTILINE | re.IGNORECASE)
+REPRISE_RE = re.compile(r"^\s*reprise\s*:\s*(\S+)\s*$", re.MULTILINE | re.IGNORECASE)
+COMPLETED_RE = re.compile(r"^\s*completed_at\s*:\s*(\S.*?)\s*$", re.MULTILINE | re.IGNORECASE)
+
+
+def report_map(text: str, key: str) -> dict:
+    """Mapping declare `cle: {a: val, b: val}` d'un rapport."""
+    pattern = re.compile(r"^\s*" + re.escape(key) + r"\s*:\s*\{(.*)\}\s*$",
+                         re.MULTILINE | re.IGNORECASE)
+    match = pattern.search(text or "")
+    states: dict = {}
+    if not match:
+        return states
+    for part in match.group(1).split(","):
+        if ":" in part:
+            name, _, value = part.partition(":")
+            states[name.strip()] = value.strip()
+    return states
+
+
+def report_checklist(text: str) -> dict:
+    """Mapping checklist declare dans un rapport (`checklist: {id: OK, ...}`)."""
+    return {k: v.upper() for k, v in report_map(text, "checklist").items()}
 SECTION_HEADER_RE = re.compile(r"^## Étape (frontend|backend)(?:\s*-\s*.+)?$")
 
 
@@ -524,6 +566,348 @@ def save_counters(root: Path, counters: dict) -> Path:
     return path
 
 
+# --- Reprise : decision du plan (reprise/next_agents/controls_to_replay) -------
+# Consommation persistante : une reprise livree ne se relance plus au
+# redemarrage du watcher, y compris si le plan est edite ensuite.
+
+REPRISE_FILE = "reprise-state.json"
+
+
+def reprise_state_path(root: Path) -> Path:
+    return root / ".opencode" / "state" / REPRISE_FILE
+
+
+STATE_SCHEMA = 2
+MAX_CONSUMPTION_ATTEMPTS = 3
+
+
+def _state_default() -> dict:
+    return {"schema": STATE_SCHEMA, "reprises": {}, "consumed": {}}
+
+
+def _migrate_state(data) -> dict:
+    """v1 = mapping plat de reprises ; v2 = {schema, reprises, consumed}."""
+    if not isinstance(data, dict):
+        return _state_default()
+    if "reprises" in data or "consumed" in data:
+        data.setdefault("reprises", {})
+        data.setdefault("consumed", {})
+        data["schema"] = STATE_SCHEMA
+        return data
+    return {"schema": STATE_SCHEMA, "reprises": data, "consumed": {}}
+
+
+def load_state_data(root: Path) -> dict:
+    """Etat unique du watcher (reprises + déclenchements consommés)."""
+    path = reprise_state_path(root)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return _state_default()
+    return _migrate_state(data)
+
+
+def save_state_data(root: Path, data: dict) -> Path:
+    path = reprise_state_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def load_reprise_state(root: Path) -> dict:
+    return dict(load_state_data(root).get("reprises") or {})
+
+
+def save_reprise_state(root: Path, state: dict) -> Path:
+    data = load_state_data(root)
+    data["reprises"] = state
+    return save_state_data(root, data)
+
+
+def meaningful_hash(path: Path) -> Optional[str]:
+    """Empreinte du contenu significatif (horodatages ignorés).
+
+    Un rapport réémis à l'identique avec un nouveau `completed_at` est un
+    doublon, pas un nouveau déclenchement.
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = [line for line in text.splitlines()
+             if not re.match(r"^\s*(completed_at|date)\s*:", line, re.IGNORECASE)]
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def consumption_key(task_id: str, stage_id: str, trigger_report: str,
+                    content_hash: Optional[str], decision: str = "") -> str:
+    payload = f"{task_id}|{stage_id}|{trigger_report}|{content_hash or ''}|{decision}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def refresh_consumption(data: dict, resume: Path) -> list[str]:
+    """Marque consommée toute tentative dont la livraison est retrouvée."""
+    notes: list[str] = []
+    for _key, entry in sorted((data.get("consumed") or {}).items()):
+        if not isinstance(entry, dict) or entry.get("status") != "attempted":
+            continue
+        report = entry.get("report")
+        if not report:
+            continue
+        try:
+            mtime = (Path(resume) / report).stat().st_mtime
+        except OSError:
+            continue
+        if mtime > float(entry.get("trigger_mtime") or 0):
+            entry["status"] = "consumed"
+            entry["delivered_at"] = _ts_to_iso(mtime)
+            notes.append(f"{entry.get('stage')} ({entry.get('task_id')}) "
+                         f"livraison retrouvee - consommee")
+    return notes
+
+
+def consumption_cycle(root: Path, triggers: dict, found: list,
+                      escalated: set) -> tuple[list, dict]:
+    """Filtre les déclenchements déjà consommés et borne les relances.
+
+    Au démarrage : une empreinte consommée est ignorée ; une tentative sans
+    livraison est relancée tant qu'elle reste sous le plafond, puis escaladée.
+    Retourne (items retenus, {(etape: tache): cle de consommation}).
+    """
+    data = load_state_data(root)
+    consumed = data.get("consumed")
+    consumed = consumed if isinstance(consumed, dict) else {}
+    resume = Path(root) / ".opencode" / "resume"
+    notes = refresh_consumption(data, resume)
+    for note in notes:
+        log(f"État : {note}")
+    if notes:
+        save_state_data(root, data)
+    kept: list = []
+    keys: dict = {}
+    for stage, task_id, why in found:
+        sid = str(stage.get("id") or "")
+        trigger_report = str((stage.get("trigger") or {}).get("report") or "")
+        decision = ""
+        if sid in REWORK_STAGES:
+            plan = triggers.get("plan.txt") or {}
+            decision = decision_fingerprint({"task_id": plan.get("task_id"),
+                                             "nexts": plan.get("nexts") or [],
+                                             "replay": plan.get("replay") or []})
+        content = meaningful_hash(resume / trigger_report) if trigger_report else None
+        ckey = consumption_key(task_id, sid, trigger_report, content, decision)
+        entry = consumed.get(ckey)
+        if isinstance(entry, dict):
+            if entry.get("status") == "consumed":
+                continue
+            if int(entry.get("attempts") or 0) >= MAX_CONSUMPTION_ATTEMPTS:
+                if ckey not in escalated:
+                    escalated.add(ckey)
+                    log(f"État : {sid} ({task_id}) {MAX_CONSUMPTION_ATTEMPTS} tentatives "
+                        f"sans livraison - escalade humaine")
+                continue
+        kept.append((stage, task_id, why))
+        keys[f"{sid}:{task_id}"] = ckey
+    return kept, keys
+
+
+def record_consumption(root: Path, keys: dict, todo: list, done_keys: set,
+                       triggers: dict) -> None:
+    """Après une vague : consommée si livrée, sinon tentée (compteur borné)."""
+    if not keys:
+        return
+    data = load_state_data(root)
+    consumed = data.setdefault("consumed", {})
+    for key, stage, task_id, _why in todo:
+        ckey = keys.get(f"{stage.get('id')}:{task_id}")
+        if not ckey:
+            continue
+        trigger = str((stage.get("trigger") or {}).get("report") or "")
+        entry = consumed.setdefault(ckey, {
+            "stage": stage.get("id"), "task_id": task_id, "trigger": trigger,
+            "trigger_mtime": float((triggers.get(trigger) or {}).get("mtime") or 0.0),
+            "report": ROLE_REPORT.get(stage.get("agent") or ""), "attempts": 0})
+        entry["attempts"] = int(entry.get("attempts") or 0) + 1
+        entry["at"] = _iso_now()
+        if key in done_keys:
+            entry["status"] = "consumed"
+            entry["delivered_at"] = _iso_now()
+        else:
+            entry["status"] = "attempted"
+    save_state_data(root, data)
+
+
+def _ts_to_iso(ts: float) -> str:
+    from datetime import datetime, timezone
+    try:
+        return (datetime.fromtimestamp(float(ts), timezone.utc).astimezone()
+                .replace(microsecond=0).isoformat())
+    except (TypeError, ValueError, OSError, OverflowError):
+        return ""
+
+
+def _iso_to_ts(value) -> float:
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def decision_fingerprint(plan: dict) -> str:
+    """Empreinte de la decision : un contenu change sous le meme id = nouvelle reprise."""
+    payload = json.dumps({"task_id": plan.get("task_id"),
+                          "agents": plan.get("nexts") or [],
+                          "controls": plan.get("replay") or []}, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def report_delivered(path: Path, task_id: str, since: float) -> bool:
+    """Rapport complet (task_id, statut, completed_at) et posterieur a la decision."""
+    data = parse_report_full(path)
+    if data["task_id"] != task_id or not data["status"] or not data["completed"]:
+        return False
+    return (data["mtime"] or 0) > since
+
+
+def track_reprise(root: Path, triggers: dict, outputs: dict) -> dict:
+    """Etat persistant de la reprise en cours (champs du plan).
+
+    - identite stable : `reprise` + empreinte de la decision ;
+    - `pending` tant que la livraison attendue n'est pas constatee ;
+    - `done` des qu'elle l'est, qu'un nouveau verdict posterieur exige un
+      nouveau triage, ou que Lawibrahim a accepte les reserves (controles OK).
+    Un redemarrage ne relance donc plus une reprise livree ; sans livraison,
+    une coupure provoque une relance (at-least-once), jamais une perte.
+    """
+    plan = triggers.get("plan.txt") or {}
+    reprise_id = str(plan.get("reprise") or "").strip()
+    if not reprise_id:
+        return {}
+    fingerprint = decision_fingerprint(plan)
+    state = load_reprise_state(root)
+    archived = archived_task_ids(root)
+    for _rid, item in state.items():
+        if (isinstance(item, dict) and item.get("task_id") in archived
+                and item.get("status") != "done"):
+            item["status"] = "done"
+            item["archived"] = True
+    entry = state.get(reprise_id)
+    if not isinstance(entry, dict) or entry.get("fingerprint") != fingerprint:
+        entry = {"id": reprise_id, "fingerprint": fingerprint, "task_id": plan.get("task_id"),
+                 "status": "pending", "decision_at": _ts_to_iso(plan.get("mtime") or 0.0),
+                 "observed_at": _iso_now(),
+                 "agents": list(plan.get("nexts") or []),
+                 "controls": list(plan.get("replay") or []),
+                 "attempts": [], "delivered": {}}
+        state[reprise_id] = entry
+    entry["id"] = reprise_id
+    entry["plan_completed_at"] = plan.get("completed_at") or entry.get("plan_completed_at") or ""
+    task_id = entry.get("task_id")
+    decision_ts = _iso_to_ts(entry.get("decision_at"))
+    resume = Path(root) / ".opencode" / "resume"
+    # Livraisons constatees : enregistrees pour l'audit, meme si la reprise est
+    # ensuite close par un nouveau verdict (delivered n'est jamais efface).
+    expected = [(name, ROLE_REPORT.get(name, ""), name) for name in entry.get("agents") or []]
+    expected += [(name, REPLAY_REPORTS.get(name, ""), CONTROL_AGENTS.get(name, ""))
+                 for name in entry.get("controls") or []]
+    delivered: dict = {}
+    for name, report, agent in expected:
+        if not report:
+            continue
+        data = parse_report_full(resume / report)
+        if report_delivered(resume / report, task_id, decision_ts):
+            delivered[name] = {"report": report, "agent": agent or name,
+                               "completed_at": data.get("completed_at") or "",
+                               "status": data.get("status") or ""}
+    if delivered:
+        entry.setdefault("delivered", {}).update(delivered)
+    # Nouveau verdict posterieur a la decision : reprise close, triage obligatoire.
+    verdict_mtime = max([(triggers.get(rep) or {}).get("mtime", 0)
+                         for rep in set(REPLAY_REPORTS.values())
+                         if (triggers.get(rep) or {}).get("task_id") == task_id] or [0])
+    if verdict_mtime > decision_ts:
+        entry["status"] = "done"
+        entry["superseded"] = True
+    # Reserves acceptees : Lawibrahim a passe les controles concernes a OK.
+    controls_state = plan.get("controls") or {}
+    if entry.get("controls") and all(
+            str(controls_state.get(name, "")).upper() == "OK" for name in entry["controls"]):
+        entry["status"] = "done"
+        entry["accepted"] = True
+    if entry.get("status") == "pending" and expected and len(delivered) == len(expected):
+        entry["status"] = "done"
+    entry["phase"] = ("clos" if entry.get("status") == "done"
+                      else ("correction" if entry.get("agents") else "rejeu"))
+    state[reprise_id] = entry
+    save_reprise_state(root, state)
+    return entry
+
+
+def record_reprise_attempt(root: Path, reprise_id: str, agent: str, outcome: str) -> None:
+    """Trace un lancement d'agent dans la reprise (audit, pas une decision)."""
+    if not reprise_id:
+        return
+    state = load_reprise_state(root)
+    entry = state.get(reprise_id)
+    if not isinstance(entry, dict):
+        return
+    attempts = entry.get("attempts")
+    if not isinstance(attempts, list):
+        attempts = []
+    attempts.append({"agent": agent, "launched_at": _iso_now(), "outcome": outcome})
+    entry["attempts"] = attempts[-20:]
+    save_reprise_state(root, state)
+
+
+def validate_reprise_state(root: Path) -> list[str]:
+    """Invariants de l'etat de reprise (informatif, jamais bloquant).
+
+    Horodatages ISO reels, livraison posterieure a la prise en charge,
+    lancements anterieurs a la livraison, vocabulaire ferme des outcomes.
+    """
+    notes: list[str] = []
+    state = load_reprise_state(root)
+    for reprise_id, entry in sorted(state.items()):
+        if not isinstance(entry, dict):
+            notes.append(f"reprise {reprise_id} : entree invalide")
+            continue
+        decision = _iso_to_ts(entry.get("decision_at"))
+        if not decision:
+            notes.append(f"reprise {reprise_id} : decision_at absent ou non ISO")
+        observed = _iso_to_ts(entry.get("observed_at"))
+        if not observed:
+            notes.append(f"reprise {reprise_id} : observed_at absent ou non ISO")
+        plan_done = _iso_to_ts(entry.get("plan_completed_at"))
+        if plan_done and observed and observed + 1 < plan_done:
+            notes.append(f"reprise {reprise_id} : observed_at anterieur a plan_completed_at")
+        for name, info in (entry.get("delivered") or {}).items():
+            if not isinstance(info, dict):
+                notes.append(f"reprise {reprise_id} : delivered[{name}] invalide")
+                continue
+            done = _iso_to_ts(info.get("completed_at"))
+            if not done:
+                notes.append(f"reprise {reprise_id} : delivered[{name}] sans completed_at ISO")
+            elif decision and done <= decision:
+                notes.append(f"reprise {reprise_id} : delivered[{name}] non posterieur a decision_at")
+            launched = [_iso_to_ts(a.get("launched_at")) for a in entry.get("attempts") or []
+                        if isinstance(a, dict) and a.get("agent") == info.get("agent")]
+            launched = [ts for ts in launched if ts]
+            if done and launched and max(launched) > done:
+                notes.append(f"reprise {reprise_id} : lancement posterieur a delivered[{name}]")
+        for attempt in entry.get("attempts") or []:
+            if not isinstance(attempt, dict):
+                notes.append(f"reprise {reprise_id} : tentative invalide")
+                continue
+            if attempt.get("outcome") not in OUTCOME_VALUES:
+                notes.append(f"reprise {reprise_id} : outcome `{attempt.get('outcome')}` inconnu")
+            if not _iso_to_ts(attempt.get("launched_at")):
+                notes.append(f"reprise {reprise_id} : launched_at absent ou non ISO")
+    return notes
+
+
 def parse_backend_report(path: Path) -> Tuple[Optional[str], Optional[str]]:
     """Extrait (task_id, status) depuis backend.txt. Retourne (None, None) si absent."""
     try:
@@ -664,20 +1048,86 @@ class _WorkflowSyntax(ValueError):
 
 
 def read_conditions(project_root: Path) -> dict:
-    """Lit les indicateurs quality.* de sayrhazi.yaml (défaut False)."""
-    conditions = {name: False for name in ("security_required", "visual_qa_required", "design_required")}
+    """Indicateurs quality.* de sayrhazi.yaml et champs du plan (défaut False)."""
+    conditions = {name: False for name in (
+        "security_required", "visual_qa_required", "design_required",
+        "frontend_qa_required", "frontend_qa_avant_backend")}
     config = project_root / ".opencode" / "sayrhazi.yaml"
     try:
         text = config.read_text(encoding="utf-8", errors="replace")
     except OSError:
+        text = ""
+    if text:
+        mapping = {"security_required": "security_audit_required_by_default",
+                   "visual_qa_required": "visual_qa_required"}
+        for condition, key in mapping.items():
+            match = re.search(r"^\s*" + re.escape(key) + r"\s*:\s*(\S+)", text, re.MULTILINE | re.IGNORECASE)
+            if match and match.group(1).strip().lower() == "true":
+                conditions[condition] = True
+    # Le plan decide du moment de la QA frontend (jamais un agent seul).
+    plan = project_root / ".opencode" / "resume" / "plan.txt"
+    try:
+        plan_text = plan.read_text(encoding="utf-8", errors="replace")
+    except OSError:
         return conditions
-    mapping = {"security_required": "security_audit_required_by_default",
-               "visual_qa_required": "visual_qa_required"}
-    for condition, key in mapping.items():
-        match = re.search(r"^\s*" + re.escape(key) + r"\s*:\s*(\S+)", text, re.MULTILINE | re.IGNORECASE)
-        if match and match.group(1).strip().lower() == "true":
-            conditions[condition] = True
+    match = re.search(r"^\s*frontend_qa\s*:\s*(\S+)", plan_text, re.MULTILINE | re.IGNORECASE)
+    mode = match.group(1).strip().strip("\"'").lower() if match else ""
+    if mode in ("avant_backend", "apres_integration"):
+        conditions["frontend_qa_required"] = True
+    if mode == "avant_backend":
+        conditions["frontend_qa_avant_backend"] = True
+    # Hierarchie : le plan de la tache active fait foi (controls_required puis
+    # controls) ; sayrhazi.yaml ne sert que de defaut projet quand il se tait.
+    required = report_flow_list(plan_text, "controls_required")
+    declared = report_map(plan_text, "controls")
+    if required:
+        conditions["security_required"] = "security" in required
+        conditions["visual_qa_required"] = "visual_qa" in required
+    elif declared:
+        for condition, name in (("security_required", "security"),
+                                ("visual_qa_required", "visual_qa")):
+            if name in declared:
+                conditions[condition] = (declared[name].strip().upper() != "NON REQUIS")
     return conditions
+
+
+def archived_task_ids(project_root: Path) -> set:
+    """Tâches archivées (`.opencode/features/*.md` : `task_id:` ou titre)."""
+    ids: set = set()
+    features = Path(project_root) / ".opencode" / "features"
+    if not features.is_dir():
+        return ids
+    for path in features.glob("*.md"):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        match = (re.search(r"^task_id\s*:\s*(\S+)", text, re.MULTILINE)
+                 or re.search(r"^#\s+(\S+)", text, re.MULTILINE))
+        if match:
+            ids.add(match.group(1))
+    return ids
+
+
+def prune_stale_triggers(triggers: dict, project_root: Path) -> list[str]:
+    """Retire les déclencheurs d'une autre tâche que l'active, ou archivée.
+
+    Retourne les messages à journaliser (jamais silencieux).
+    """
+    notes: list[str] = []
+    active = (triggers.get("plan.txt") or {}).get("task_id")
+    archived = archived_task_ids(project_root)
+    for name in sorted(triggers):
+        if name == "plan.txt":
+            continue
+        task_id = (triggers.get(name) or {}).get("task_id")
+        if task_id and archived and task_id in archived:
+            notes.append(f"{name} ignore (tache archivee {task_id})")
+            del triggers[name]
+        elif active and task_id and task_id != active:
+            notes.append(f"{name} ignore (tache perimee {task_id} != {active})")
+            del triggers[name]
+    return notes
 
 
 def output_covers(output_file: Path, task_id: str, trigger_mtime: float) -> bool:
@@ -719,17 +1169,22 @@ def fullstack_section_status(path: Path, section: str) -> str | None:
 
 
 def eligible_transitions(config: dict, triggers: dict, conditions: dict, outputs: dict,
-                         fullstack_sections: dict | None = None) -> list:
+                         fullstack_sections: dict | None = None,
+                         invalidate: set | None = None,
+                         reprise: dict | None = None) -> list:
     """Étapes éligibles, sans effet de bord (testable).
 
-    config : workflow parsé. triggers : {rapport: {task_id, status, mtime}}
-    (rapports stables uniquement). conditions : {nom: bool}. outputs :
-    {rapport: {task_id, mtime}} (rapports de sortie existants).
-    fullstack_sections : {nom_section: statut} optionnel, pour verrouiller
-    l'étape backend tant que la section frontend n'est pas TERMINÉ.
+    config : workflow parsé. triggers : {rapport: {task_id, status, mtime,
+    next, nexts, replay}} (rapports stables uniquement). conditions :
+    {nom: bool}. outputs : {rapport: {task_id, mtime}} (rapports de sortie
+    existants). fullstack_sections : {nom_section: statut} optionnel, pour
+    verrouiller l'étape backend tant que la section frontend n'est pas TERMINÉ.
+    invalidate : ids d'étapes dont l'ancien verdict ne compte plus (rejeu décidé
+    par le plan), le contrôle anti-double est alors ignoré pour elles.
     Retourne [(stage, task_id, raison), ...] pour les stages auto: true.
     """
     eligible: list = []
+    invalidate = set(invalidate or ())
     stages = config.get("stages") if isinstance(config, dict) else None
     if not isinstance(stages, list):
         return eligible
@@ -754,19 +1209,58 @@ def eligible_transitions(config: dict, triggers: dict, conditions: dict, outputs
         condition = stage.get("condition")
         if condition and not conditions.get(condition, False):
             continue
-        agent = stage.get("agent")
-        # Rework route par proprietaire : `next_agents` du rapport designe le
-        # destinataire ; a defaut, le routage par defaut du rapport s'applique.
-        # workflow.yaml donne l'agent par defaut, la declaration prime.
-        if sid in REWORK_STAGES:
-            declared = ((current.get("next") or "").strip().lower()
-                        or EXPECTED_DESTINATAIRE.get(f"{report}:{actual or ''}", ""))
-            if not declared:
+        # Sequence apres backend : review acceptee -> security (si requise) ->
+        # QA integree. Un controle non accepte (ou CORRECTIONS) bloque la suite.
+        if report == "backend.txt" and sid in CONTROL_SEQUENCE:
+            ready = True
+            for previous in CONTROL_SEQUENCE[:CONTROL_SEQUENCE.index(sid)]:
+                if previous == "security" and not conditions.get("security_required", False):
+                    continue
+                prev = triggers.get(previous + ".txt") or {}
+                if not (prev.get("task_id") == task_id and
+                        (prev.get("status") or "") in ACCEPTED_VERDICTS):
+                    ready = False
+                    break
+            if not ready:
                 continue
-            if declared != agent:
-                stage = dict(stage)
-                stage["agent"] = declared
-                agent = declared
+        # Rework : Lawibrahim decide (plan.txt `next_agents`), le rapport du
+        # controle ne fait que suggerer. Sans decision fraiche (plan plus recent
+        # que le verdict), l'etape part en triage vers l'architecte. Une
+        # decision sans destinataire = rejeu seul (aucun correcteur).
+        if sid in REWORK_STAGES:
+            plan = triggers.get("plan.txt") or {}
+            if reprise:
+                # Reprise identifiee : l'etat persistant decide, pas les mtimes.
+                if reprise.get("status") == "pending":
+                    targets = list(reprise.get("agents") or [])
+                    if not targets:
+                        continue  # decision « rejeu seul » : aucun correcteur
+                elif reprise.get("superseded"):
+                    targets = ["architect"]  # nouveau verdict : triage
+                else:
+                    continue  # reprise livree/acceptee : plus rien a lancer
+            else:
+                # Repli historique (plan sans champ `reprise`).
+                fresh = plan.get("mtime", 0) > (current.get("mtime") or 0)
+                targets = list(plan.get("nexts") or []) if fresh else []
+                if fresh and not targets:
+                    continue
+                if not targets:
+                    targets = ["architect"]
+            for target in targets:
+                routed = dict(stage)
+                routed["agent"] = target
+                if target != "architect":
+                    output = ROLE_REPORT.get(target)
+                    if not output:
+                        continue
+                    out = outputs.get(output)
+                    decided_at = _iso_to_ts((reprise or {}).get("decision_at")) or float(plan.get("mtime") or 0)
+                    if out and out.get("task_id") == task_id and out.get("mtime", 0) >= decided_at:
+                        continue
+                eligible.append((routed, task_id, f"{sid} prêt ({task_id}) -> {target}"))
+            continue
+        agent = stage.get("agent")
         output_report = ROLE_REPORT.get(agent or "")
         if not output_report:
             continue
@@ -775,11 +1269,73 @@ def eligible_transitions(config: dict, triggers: dict, conditions: dict, outputs
         if output_report == "fullstack.txt" and agent in ("backend", "build-back"):
             if fullstack_sections is None or fullstack_sections.get("frontend") != "TERMINÉ":
                 continue
-        out = outputs.get(output_report)
-        if out and out.get("task_id") == task_id and out.get("mtime", 0) >= current.get("mtime", 0):
-            continue
-        eligible.append((stage, task_id, f"{sid} prêt ({task_id}) -> {agent}"))
+        # QA frontend requise avant le backend : Bamse attend un verdict accepte.
+        if agent in ("backend", "build-back") and conditions.get("frontend_qa_avant_backend"):
+            qa = triggers.get("qa.txt") or {}
+            qa_ok = (qa.get("task_id") == task_id and
+                     (qa.get("status") or "") in ("VALIDÉ", "VALIDÉ AVEC RÉSERVES"))
+            if not qa_ok:
+                continue
+        if sid not in invalidate:
+            out = outputs.get(output_report)
+            if out and out.get("task_id") == task_id and out.get("mtime", 0) >= current.get("mtime", 0):
+                continue
+        eligible.append((stage, task_id, f"{sid} prêt ({task_id})"))
     return eligible
+
+
+def replay_invalidation(triggers: dict, outputs: dict,
+                        reprise: dict | None = None) -> set:
+    """Etapes a rejouer selon la decision du plan (`controls_to_replay`).
+
+    Avec `reprise` (identite persistante) : actif seulement si la reprise est
+    encore `pending`, si la correction decidee a ete livree, et pour les
+    controles dont le verdict est anterieur a la decision.
+    Sans `reprise` (repli historique) : decision fraiche = plan plus recent
+    que les verdicts de la meme tache.
+    """
+    plan = triggers.get("plan.txt") or {}
+    if reprise is not None:
+        if reprise.get("status") != "pending":
+            return set()
+        task_id = reprise.get("task_id")
+        decided_at = _iso_to_ts(reprise.get("decision_at"))
+        for agent in reprise.get("agents") or []:
+            out = outputs.get(ROLE_REPORT.get(agent, "")) or {}
+            if out.get("task_id") != task_id or out.get("mtime", 0) <= decided_at:
+                return set()  # correction decidee pas encore livree
+        invalid: set = set()
+        for control in reprise.get("controls") or []:
+            report = REPLAY_REPORTS.get(control)
+            if not report:
+                continue
+            out = outputs.get(report) or {}
+            if out.get("task_id") != task_id or out.get("mtime", 0) <= decided_at:
+                invalid.add(REPLAY_STAGES.get(control, control))
+        return invalid
+
+    replay = set(plan.get("replay") or [])
+    plan_mtime = plan.get("mtime", 0)
+    if not replay or not plan_mtime:
+        return set()
+    task_id = plan.get("task_id")
+    verdict_mtime = max([(triggers.get(rep) or {}).get("mtime", 0)
+                         for rep in set(REPLAY_REPORTS.values())
+                         if (triggers.get(rep) or {}).get("task_id") == task_id] or [0])
+    if plan_mtime <= verdict_mtime:
+        return set()  # nouveau verdict arrive : triage a refaire
+    for name in plan.get("nexts") or []:
+        report = ROLE_REPORT.get(name, "")
+        if (outputs.get(report) or {}).get("mtime", 0) < plan_mtime:
+            return set()  # correction decidee pas encore livree
+    invalid = set()
+    for control in replay:
+        report = REPLAY_REPORTS.get(control)
+        if not report:
+            continue
+        if (outputs.get(report) or {}).get("mtime", 0) < plan_mtime:
+            invalid.add(REPLAY_STAGES.get(control, control))
+    return invalid
 
 
 def parse_report_file(path: Path) -> Tuple[Optional[str], Optional[str], Optional[float]]:
@@ -789,11 +1345,14 @@ def parse_report_file(path: Path) -> Tuple[Optional[str], Optional[str], Optiona
 
 
 def parse_report_full(path: Path) -> dict:
-    """(task_id, status, mtime, next_agents) d'un rapport.
+    """(task_id, status, mtime, next_agents, checklist) d'un rapport.
 
     Les rapports sans `task_id` sont ignorés ({task_id: None, ...}).
     """
-    empty = {"task_id": None, "status": None, "mtime": None, "next": "", "nexts": []}
+    empty = {"task_id": None, "status": None, "mtime": None, "next": "", "nexts": [],
+             "replay": [], "reprise": "", "controls": {}, "completed_at": "",
+             "completed": False,
+             "checklist": {}}
     try:
         text = path.read_text(encoding="utf-8", errors="replace").lstrip(chr(0xFEFF))
         mtime = path.stat().st_mtime
@@ -809,7 +1368,65 @@ def parse_report_full(path: Path) -> dict:
     next_agent = declared or (expected or "")
     return {"task_id": task.group(1).strip(),
             "status": status.group(1).strip().upper() if status else None,
-            "mtime": mtime, "next": next_agent, "nexts": candidates}
+            "mtime": mtime, "next": next_agent, "nexts": candidates,
+            "replay": report_flow_list(text, "controls_to_replay"),
+            "reprise": (REPRISE_RE.search(text).group(1).strip() if REPRISE_RE.search(text) else ""),
+            "controls": report_map(text, "controls"),
+            "completed_at": (COMPLETED_RE.search(text).group(1).strip().strip(chr(34)).strip(chr(39))
+                             if COMPLETED_RE.search(text) else ""),
+            "completed": bool(COMPLETED_RE.search(text)),
+            "checklist": report_checklist(text)}
+
+
+def _engine_dir() -> Optional[Path]:
+    """engine/ du noyau installe (a cote de runtimes/), ou None."""
+    try:
+        root = Path(__file__).resolve().parents[3]
+    except IndexError:
+        return None
+    candidate = root / "engine"
+    return candidate if candidate.is_dir() else None
+
+
+def checklist_blocks(project_root: Path, declared: dict, stage_status: str) -> list[str]:
+    """Points de checklist obligatoires declares KO : interdisent TERMINE.
+
+    Ne bloque que sur un KO declare (un ancien rapport sans checklist reste lu).
+    Retourne [] si le moteur de skills n'est pas disponible.
+    """
+    if not declared or str(stage_status or "").strip().upper() != "TERMINÉ":
+        return []
+    engine = _engine_dir()
+    if engine is None:
+        return []
+    try:
+        if str(engine) not in sys.path:
+            sys.path.insert(0, str(engine))
+        import skill_registry
+    except Exception:
+        return []
+    opencode = project_root / ".opencode"
+    catalog, _notes = skill_registry.load_catalog(opencode / "skills")
+    if not catalog:
+        return []
+    config_file = opencode / "sayrhazi.yaml"
+    config_text = ""
+    if config_file.is_file():
+        try:
+            config_text = config_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            config_text = ""
+    plan_ids: list = []
+    plan = opencode / "resume" / "plan.txt"
+    if plan.is_file():
+        try:
+            plan_ids = skill_registry.plan_skills(plan.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            plan_ids = []
+    active, _ = skill_registry.resolve_skills(
+        catalog, skill_registry.config_from_text(config_text), plan_ids, "build-front")
+    return [item["id"] for item in skill_registry.checklist_items(active)
+            if item.get("required") and declared.get(item["id"]) == "KO"]
 
 
 def select_auto_stages(config: Optional[dict]) -> Tuple[list, list]:
@@ -1817,6 +2434,35 @@ def fullstack_complete(path: Path) -> Optional[dict]:
     return None
 
 
+def fullstack_frontend_done(path: Path) -> Optional[dict]:
+    """Declencheur frontend equivalent si la section frontend fullstack est TERMINE."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").lstrip(chr(0xFEFF))
+        mtime = path.stat().st_mtime
+    except OSError:
+        return None
+    task = TASK_RE.search(text)
+    if not task:
+        return None
+    current = None
+    done = False
+    section_lines: list[str] = []
+    for raw in text.splitlines():
+        header = SECTION_HEADER_RE.match(raw.strip())
+        if header:
+            current = header.group(1)
+            continue
+        if current == "frontend":
+            section_lines.append(raw)
+            mm = re.match(r"^\s*stage_status\s*:\s*(\S.*)$", raw, re.IGNORECASE)
+            if mm and mm.group(1).strip().strip('"').strip("'").upper() == "TERMINÉ":
+                done = True
+    if not done:
+        return None
+    return {"task_id": task.group(1).strip(), "status": "TERMINÉ", "mtime": mtime,
+            "checklist": report_checklist("\n".join(section_lines))}
+
+
 def watched_reports(usable: list) -> list:
     """Rapports déclencheurs des étapes automatiques, triés et uniques.
 
@@ -1830,7 +2476,65 @@ def watched_reports(usable: list) -> list:
             names.append(report)
     if "backend.txt" in names and "fullstack.txt" not in names:
         names.append("fullstack.txt")
+    if "frontend.txt" in names and "qa.txt" not in names:
+        names.append("qa.txt")  # verrou QA frontend avant backend
+    if "plan.txt" not in names:
+        names.append("plan.txt")  # tache active, triage et filtre des rapports perimes
     return sorted(names)
+
+
+def build_snapshot(resume: Path, watched: list, root: Optional[Path] = None) -> Tuple[dict, dict]:
+    """(triggers, outputs) depuis les rapports surveilles.
+
+    Inclut les syntheses fullstack (complet -> backend.txt TERMINÉ, section
+    frontend TERMINÉ -> frontend.txt TERMINÉ) et, si `root` est fourni, le
+    blocage checklist (point obligatoire KO -> TERMINÉ compte BLOQUÉ).
+    Partage par la boucle standalone et le watcher du dashboard.
+    """
+    triggers: dict = {}
+    outputs: dict = {}
+    for name in watched:
+        path = resume / name
+        parsed = parse_report_full(path)
+        if parsed["task_id"] is None:
+            continue
+        status = parsed["status"]
+        if (root is not None and name == "frontend.txt"
+                and checklist_blocks(root, parsed["checklist"], status or "")):
+            status = "BLOQUÉ"
+        triggers[name] = {"task_id": parsed["task_id"], "status": status,
+                          "mtime": parsed["mtime"] or 0.0, "next": parsed["next"],
+                          "nexts": parsed["nexts"], "replay": parsed["replay"],
+                          "reprise": parsed["reprise"], "controls": parsed["controls"],
+                          "completed_at": parsed["completed_at"],
+                          "hash": file_hash(path)}
+    complete = fullstack_complete(resume / "fullstack.txt")
+    if complete is not None:
+        current = triggers.get("backend.txt")
+        if current is None or current.get("mtime", 0.0) <= complete["mtime"]:
+            triggers["backend.txt"] = {
+                "task_id": complete["task_id"], "status": complete["status"],
+                "mtime": complete["mtime"], "next": "", "nexts": [], "replay": [],
+                "hash": file_hash(resume / "fullstack.txt")}
+    front_done = fullstack_frontend_done(resume / "fullstack.txt")
+    if front_done is not None:
+        status = front_done["status"]
+        if root is not None and checklist_blocks(root, front_done.get("checklist") or {}, status):
+            status = "BLOQUÉ"
+        current = triggers.get("frontend.txt")
+        if current is None or current.get("mtime", 0.0) <= front_done["mtime"]:
+            triggers["frontend.txt"] = {
+                "task_id": front_done["task_id"], "status": status,
+                "mtime": front_done["mtime"], "next": "", "nexts": [], "replay": [],
+                "hash": file_hash(resume / "fullstack.txt")}
+    for name in ROLE_REPORT.values():
+        path = resume / name
+        if not path.is_file():
+            continue
+        task_id, _status, mtime = parse_report_file(path)
+        if task_id is not None:
+            outputs[name] = {"task_id": task_id, "mtime": mtime or 0.0}
+    return triggers, outputs
 
 
 def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
@@ -1844,6 +2548,8 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
     last_hashes: dict = {}
     counters: dict = load_counters(root)
     escalated: set = set()
+    escalated_consumption: set = set()
+    stale_logged: set = set()
     attempts: dict = {}
     retry_due: dict = {}
     quota_blocked: set = set()
@@ -1855,33 +2561,7 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
     last_desc = [""]
 
     def snapshot() -> Tuple[dict, dict]:
-        triggers: dict = {}
-        outputs: dict = {}
-        for name in watched:
-            path = resume / name
-            parsed = parse_report_full(path)
-            if parsed["task_id"] is None:
-                continue
-            triggers[name] = {"task_id": parsed["task_id"], "status": parsed["status"],
-                              "mtime": parsed["mtime"] or 0.0, "next": parsed["next"],
-                              "nexts": parsed["nexts"], "hash": file_hash(path)}
-        # Fullstack complet : les deux sections TERMINÉ valent backend.txt TERMINÉ.
-        complete = fullstack_complete(resume / "fullstack.txt")
-        if complete is not None:
-            current = triggers.get("backend.txt")
-            if current is None or current.get("mtime", 0.0) <= complete["mtime"]:
-                triggers["backend.txt"] = {
-                    "task_id": complete["task_id"], "status": complete["status"],
-                    "mtime": complete["mtime"], "next": "", "nexts": [],
-                    "hash": file_hash(resume / "fullstack.txt")}
-        for name in ROLE_REPORT.values():
-            path = resume / name
-            if not path.is_file():
-                continue
-            task_id, _status, mtime = parse_report_file(path)
-            if task_id is not None:
-                outputs[name] = {"task_id": task_id, "mtime": mtime or 0.0}
-        return triggers, outputs
+        return build_snapshot(resume, watched, root)
 
     def describe(triggers: dict) -> str:
         return "; ".join(f"{name} {info.get('task_id')}/{info.get('status')}"
@@ -1889,17 +2569,28 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
 
     def evaluate() -> bool:
         triggers, outputs = snapshot()
+        for note in prune_stale_triggers(triggers, root):
+            log(f"État : {note}")
         conditions = read_conditions(root)
-        found = eligible_transitions({"stages": usable}, triggers, conditions, outputs)
+        reprise = track_reprise(root, triggers, outputs)
+        found = eligible_transitions({"stages": usable}, triggers, conditions, outputs,
+                                     invalidate=replay_invalidation(triggers, outputs, reprise),
+                                     reprise=reprise)
+        found, consumption_keys = consumption_cycle(root, triggers, found, escalated_consumption)
         desc = describe(triggers)
         if desc != last_desc[0]:
             log(f"État : {desc}")
             last_desc[0] = desc
         todo = []
+        seen_targets: set = set()
         sources_snapshot: dict | None = None
         for stage, task_id, why in found:
             trigger_report = (stage.get("trigger") or {}).get("report")
             key = f"{stage.get('id')}:{task_id}:{triggers.get(trigger_report, {}).get('hash')}"
+            if stage.get("id") in REWORK_STAGES:
+                # La decision du plan fait partie de l'identite du declenchement :
+                # apres triage, la meme etape devient eligible vers le correcteur.
+                key += f":{triggers.get('plan.txt', {}).get('hash')}"
             if key in last_keys:
                 log(f"État : {task_id} déjà déclenché pour {stage.get('id')}")
                 continue
@@ -1908,6 +2599,12 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
                 continue
             if key in exhausted:
                 continue
+            # Un seul lancement par (agent cible, tache) et par cycle : deux
+            # etapes de rework ne doivent pas lancer deux fois le meme agent.
+            marker = f"{stage.get('agent')}:{task_id}"
+            if marker in seen_targets:
+                continue
+            seen_targets.add(marker)
             # Garde de boucle : au plus MAX_REWORK vacations par etape/tache
             # sans changement de sources, puis escalade humaine (persistante).
             if stage.get("id") in REWORK_STAGES:
@@ -1939,6 +2636,17 @@ def run_generic(root: Path, args, config: Optional[dict], usable: list) -> int:
             return False
         workers = min(max_parallel_agents(config), len(todo))
         ok_any, done_keys, failed_keys = run_branches(root, todo, workers)
+        record_consumption(root, consumption_keys, todo, set(done_keys), triggers)
+        if reprise.get("id"):
+            # Audit de la reprise : un lancement interrompu (arret du watcher)
+            # reste trace, sans changer la decision.
+            outcomes: dict = {key: "ok" for key in done_keys}
+            for key, _sid, kind in failed_keys:
+                outcomes[key] = kind or "failed"
+            for key, stage, _task, _why in todo:
+                record_reprise_attempt(root, reprise["id"],
+                                       str(stage.get("agent") or ""),
+                                       outcomes.get(key) or "interrupted")
         for key in done_keys:
             last_keys.add(key)
             attempts.pop(key, None)

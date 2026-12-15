@@ -22,4 +22,8 @@ task:
     scope: {type: string, enum: [frontend, backend, fullstack], optional: true}
     controls_required: {type: list, items: string, optional: true}
     controls: {type: object, optional: true}
+    frontend_qa: {enum: [avant_backend, apres_integration, non_requise], optional: true}
+    correction_agent: {type: list, items: role, optional: true}
+    controls_to_replay: {type: list, items: string, optional: true}
+    reprise: {type: string, stable: true, optional: true}
     acceptance_criteria: {type: list, items: string, optional: true}
