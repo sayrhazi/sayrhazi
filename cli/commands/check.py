@@ -366,6 +366,19 @@ def main() -> int:
     except ImportError:
         pass
 
+    # 12b. reprise (etat local) : invariants informatifs, jamais bloquants
+    try:
+        import importlib.util
+        ww_path = (Path(__file__).resolve().parent.parent.parent / "runtimes" / "opencode"
+                   / "scripts" / "watch-work.py")
+        spec = importlib.util.spec_from_file_location("watch_work_reprise", ww_path)
+        ww = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ww)
+        for note in ww.validate_reprise_state(root):
+            warn(f"reprise : {note}")
+    except Exception:
+        pass
+
     # 7. version installee vs noyau (invitation seulement, jamais bloquant)
     installed = _read_workflow_version(config) if config.is_file() else None
     latest = _read_workflow_version(_core_template())

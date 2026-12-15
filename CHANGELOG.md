@@ -1,3 +1,11 @@
+﻿## 0.18.1 - 2026-12-13
+
+- Routage par livrable et séquence des contrôles : `qa_frontend` piloté par `frontend_qa` du plan (verrou de Bamse si `avant_backend`, report sans succès compté sinon), puis `review` -> `security` (si requise) -> QA intégrée ; un verdict bloquant arrête la chaîne au lieu de lancer les trois agents en parallèle.
+- Triage Lawibrahim : tout verdict non conforme passe par l'architecte, qui consigne `reprise`, `next_agents` et `controls_to_replay` dans le plan - le watcher route depuis cette décision (le `next_agents` d'un rapport n'est qu'une suggestion), un seul lancement par agent et tâche, seuls les contrôles affectés sont rejoués, garde anti-boucle conservée.
+- Mémoire d'état unique `.opencode/state/reprise-state.json` (schéma v2) : une reprise livrée n'est plus relancée au redémarrage (même après édition du plan), registre de consommation généralisée (empreinte par contenu significatif, 3 tentatives max puis escalade, livraison retrouvée = consommée même après coupure, at-least-once), rapports d'une autre tâche ou d'une tâche archivée ignorés, plan prioritaire sur `sayrhazi.yaml` ; un point de checklist obligatoire `KO` compte comme `BLOQUÉ` pour le watcher.
+- Dashboard et chat : en-tête collant, cartes compactes (Contrôles, Archivé, Next agent), pastilles de message en deux colonnes (U / monogramme coloré), focus de saisie après chargement, boutons du watcher avec spinner, questions de l'agent sans doublon.
+- Fiabilité : timeout d'appel tuant tout l'arbre de processus (`session.call_timeout`, 7200 s par défaut), `sayrhazi upgrade` sous Windows via `npm.cmd`, arrêt réel des agents par le dashboard, arrêt des services plus robuste, détection des outils inline réparée, test de parallélisme déterministe.
+
 ## 0.18.0 - 2026-12-09
 
 - Contrats durcis : Ali possède le frontend (création et modification), Bamse le backend, frontière de couche (`modify-frontend`) ; identité canonique unique par rapport (`build-front`/`build-back`, alias de lecture pour les anciens rapports), un seul bloc machine, statuts d’avancement séparés de l’auto-évaluation (`CONFORME` pour Ali, `VALIDÉ` réservé aux verdicts des rôles de contrôle), étapes `build-back`/`build-front`, rework frontal et sections fullstack canoniques (en-têtes tolérants aux noms d’affichage).

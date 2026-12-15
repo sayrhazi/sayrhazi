@@ -190,32 +190,40 @@ Les agents produisent des rapports ; les serveurs (`yarn dev` × 2) sont des pro
 
 Modes utiles : `--check` (valide la config sans surveiller), `--once` (une seule vérification, exit `0` si déclenché), `--timeout SEC`.
 
-## Rework ciblé, routage par propriétaire et garde de boucle
+## Rework : triage Lawibrahim, routage par decision et garde de boucle
 
-Le rework est routé par propriétaire, jamais aveuglément vers Bamse :
+Un livrable en appelle son controleur ; une anomalie passe par une seule porte : Lawibrahim.
 
-- `review.txt CORRECTIONS NÉCESSAIRES` : `next_agents` déclaré prime
-  (`build-front`, `build-back` ou `architect`) ; à défaut, `build-back` ;
-- `qa.txt CORRECTIONS NÉCESSAIRES` : `next_agents` déclaré prime ; à défaut,
-  `build-front` (défaut d'interface) ;
-- `qa.txt À COMPLÉTER` : `next_agents` déclaré prime ; à défaut, `build-back`.
+- Chaque etape de rework (`rework`, `rework_qa`, `rework_front`) est d'abord un **triage** : sans decision de reprise fraiche, le watcher lance l'**architecte**, jamais un correcteur.
+- Lawibrahim lit le rapport, puis consigne dans l'en-tete de `plan.txt` :
+  `next_agents: [build-front]` (ou `build-back`, ou les deux) et
+  `controls_to_replay: [visual_qa]`. Le plan doit etre plus recent que le verdict pour etre pris en compte.
+- `next_agents: []` avec `controls_to_replay` non vide : **rejeu seul**, aucun correcteur n'est lance.
+- Le watcher route alors l'etape vers l'agent designe (la decision prime sur l'agent par defaut de `workflow.yaml`) ;
+  plusieurs agents decides donnent un lancement chacun.
+  `next_agents` d'un rapport de controle (Hadji, Hifadhui, Zawadi) n'est qu'une **suggestion** lue par Lawibrahim.
+- Rejeu : un controle liste dans `controls_to_replay` dont l'ancien verdict est plus ancien que le plan est rejoue une fois
+  (ancien verdict ignore), apres que la correction decidee ait ete livree. Un nouveau verdict posterieur au plan
+  relance le triage au lieu de rejouer, et rien ne se rejoue plus une fois le controle reexecute.
+- Apres execution, Lawibrahim retire `next_agents` : une decision non retiree pourrait relancer un correcteur sur une edition ulterieure du plan.
+- `qa.txt À COMPLÉTER` : Lawibrahim decide si le controle peut etre termine ou si l'etape reste bloquee.
+- Un `VALIDÉ AVEC RÉSERVES` n'est accepte a la cloture que si Lawibrahim l'accepte explicitement, reserves consignees (proprietaire, priorite, suite).
 
-Hadji et Zawadi déclarent toujours `next_agents` quand ils demandent des
-corrections. `workflow.yaml` donne l'agent par défaut de l'étape, la
-déclaration du rapport prime et le watcher lance l'agent désigné.
+**Ordre apres la livraison frontend** : `frontend_qa` du plan (`avant_backend`, `apres_integration` ou `non_requise`) decide. Si `avant_backend`, Zawadi controle l'interface et Bamse ne demarre qu'apres un verdict QA accepte (`VALIDÉ` ou `VALIDÉ AVEC RÉSERVES`) ; en fullstack, la section frontend `TERMINÉ` vaut `frontend.txt TERMINÉ`. Une QA reportee n'est jamais comptee comme reussie.
 
-Garde de boucle : au plus 3 vacations par étape et tâche sans changement de
-sources (`frontend/`, `backend/`, hors outillage et artefacts). Les compteurs
-et empreintes de sources vivent dans `.opencode/state/rework-counters.json`
-et survivent à un redémarrage du watcher. Après 3 vacations stériles, le
-watcher escalade une fois (`État : ... escalade humaine, pas de relance auto`)
-et s'arrête pour cette étape/tâche ; un changement de source réinitialise le
-compteur. Une vacation qui ne modifie rien ne réarme donc plus la boucle.
+**Ordre apres la livraison backend** : `review` (Hadji), puis `security` (Hifadhui) si requis, puis `visual_qa` integree si requise. Si Hadji rend `CORRECTIONS NÉCESSAIRES`, le cycle s'arrete au triage au lieu de depenser l'audit et la QA sur une version qui va changer.
 
-Le routage de référence `engine/rework.py` (`rework_role`) sert à l'invalidation
-de verdicts (`invalidate_controls`) ; le routage effectif des reworks est
-celui décrit ci-dessus (`eligible_transitions` + `next_agents` + gardes).
-Les périmètres de fichiers par contrôle restent définis dans `CONTROL_SCOPES`.
+**Checklist** : un point obligatoire declare `KO` transforme un `TERMINÉ` en `BLOQUÉ` pour le watcher (aucune transition armee). Un ancien rapport sans checklist reste lu.
+
+Garde de boucle : au plus 3 vacations par etape et tache sans changement de sources (`frontend/`, `backend/`, hors outillage et artefacts). Les compteurs et empreintes de sources vivent dans `.opencode/state/rework-counters.json` et survivent a un redemarrage du watcher. Apres 3 vacations stériles, le watcher escalade une fois (`État : ... escalade humaine, pas de relance auto`) et s'arrete pour cette etape/tache ; un changement de source reinitialise le compteur.
+
+Le routage de reference `engine/rework.py` (`rework_role`) sert a l'invalidation de verdicts (`invalidate_controls`) ; le routage effectif est celui ci-dessus. Les perimetres de fichiers par controle restent definis dans `CONTROL_SCOPES`.
+
+## Hiérarchie des conditions et rapports périmés
+
+- **Le plan de la tâche active fait foi** : `controls_required` (liste) puis `controls` (mapping) décident si `security` et `visual_qa` sont requis ; `sayrhazi.yaml` (`quality.*_required`) ne sert que de défaut projet quand le plan se tait. `frontend_qa` vient toujours du plan.
+- **Rapports périmés ignorés** à chaque cycle : un déclencheur dont le `task_id` diffère de celui du plan actif, ou qui appartient à une tâche archivée (`.opencode/features/*.md`), est retiré et journalisé (`... ignore (tache perimee|archivee ...)`). Aucun agent n'est lancé sur une ancienne tâche au redémarrage.
+- **Limite connue (P1)** : la mémoire de consommation n'est généralisée que pour les reprises (`reprise-state.json`). Pour les étapes normales, la protection reste « rapport plus récent que son déclencheur ». Un registre unique par empreinte (task_id, étape, contenu significatif du déclencheur), avec plafond de tentatives, est le lot suivant.
 
 ## Instructions des agents et scopes
 

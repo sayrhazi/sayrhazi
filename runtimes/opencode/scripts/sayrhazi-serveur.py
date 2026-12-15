@@ -65,6 +65,8 @@ select_auto_stages = _ww.select_auto_stages
 eligible_transitions = _ww.eligible_transitions
 run_branches = _ww.run_branches
 cancel_active_agent_calls = _ww.cancel_active_agent_calls
+build_snapshot = _ww.build_snapshot
+replay_invalidation = _ww.replay_invalidation
 max_parallel_agents = _ww.max_parallel_agents
 watched_reports = _ww.watched_reports
 parse_report_file = _ww.parse_report_file
@@ -132,6 +134,8 @@ class WatcherEngine:
         self.running = False
         self.config: Optional[dict] = None
         self.usable: list = []
+        self._consumption_escalated: set = set()
+        self._stale_logged: set = set()
 
     def start(self, config: Optional[dict], usable: list) -> bool:
         with self._lock:
@@ -212,28 +216,19 @@ class WatcherEngine:
             sys.stderr = old_stderr
 
     def _cycle(self, watched: list, resume: Path, last_keys: set, last_hashes: dict) -> None:
-        triggers: dict = {}
-        outputs: dict = {}
-        for name in watched:
-            path = resume / name
-            task_id, status, mtime = parse_report_file(path)
-            if task_id:
-                triggers[name] = {
-                    "task_id": task_id,
-                    "status": status,
-                    "mtime": mtime or 0.0,
-                    "hash": file_hash(path),
-                }
-        for name in ROLE_REPORT_WW.values():
-            path = resume / name
-            if path.is_file():
-                task_id, _status, mtime = parse_report_file(path)
-                if task_id:
-                    outputs[name] = {"task_id": task_id, "mtime": mtime or 0.0}
+        # Même snapshot que la boucle standalone : synthèses fullstack,
+        # décisions du plan et blocage checklist inclus.
+        triggers, outputs = build_snapshot(resume, watched, self.root)
+        for note in _ww.prune_stale_triggers(triggers, self.root):
+            print(f"[watcher] État : {note}")
         conditions = read_conditions(self.root)
+        reprise = _ww.track_reprise(self.root, triggers, outputs)
         found = eligible_transitions(
-            {"stages": self.usable} if self.usable else {}, triggers, conditions, outputs
-        )
+            {"stages": self.usable} if self.usable else {}, triggers, conditions, outputs,
+            invalidate=replay_invalidation(triggers, outputs, reprise),
+            reprise=reprise)
+        found, consumption_keys = _ww.consumption_cycle(
+            self.root, triggers, found, self._consumption_escalated)
         todo = []
         for stage, task_id, why in found:
             trigger_report = (stage.get("trigger") or {}).get("report")
@@ -251,7 +246,16 @@ class WatcherEngine:
             pass
         if todo:
             workers = min(max_parallel_agents(self.config), len(todo))
-            _ok, _done, failed = run_branches(self.root, todo, workers)
+            _ok, done_keys, failed = run_branches(self.root, todo, workers)
+            _ww.record_consumption(self.root, consumption_keys, todo, set(done_keys), triggers)
+            if reprise.get("id"):
+                outcomes: dict = {key: "ok" for key in done_keys}
+                for key, _sid, kind in failed:
+                    outcomes[key] = kind or "failed"
+                for key, stage, _task, _why in todo:
+                    _ww.record_reprise_attempt(self.root, reprise["id"],
+                                               str(stage.get("agent") or ""),
+                                               outcomes.get(key) or "interrupted")
             quota_hit = False
             quota_agent = ""
             for f in (failed or []):

@@ -111,13 +111,13 @@ def read_pidfile(project_root: Path, name: str) -> Optional[dict]:
     return data
 
 
-def _wait_gone(pid: int, timeout: int = 5) -> bool:
+def _wait_gone(pid: int, timeout: int = 10) -> bool:
     """Attend la fin du processus. Retourne True s'il est parti."""
     end = time.time() + max(0, timeout)
     while time.time() < end:
         if not pid_alive(pid):
             return True
-        time.sleep(0.5)
+        time.sleep(0.2)
     return not pid_alive(pid)
 
 
@@ -217,6 +217,10 @@ def stop_service(project_root: Path, name: str) -> tuple:
             pass
         return True, f"{name} déjà arrêté (pidfile périmé nettoyé)"
     _terminate_tree(pid)
+    if not _wait_gone(pid):
+        # Windows peut garder le processus quelques secondes (I/O, antivirus) :
+        # une seconde tentative evite un faux « refuse de s'arreter ».
+        _terminate_tree(pid)
     if _wait_gone(pid):
         try:
             _pidfile(root, name).unlink()

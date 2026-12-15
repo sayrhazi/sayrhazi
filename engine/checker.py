@@ -193,6 +193,19 @@ def main() -> int:
     except ImportError:
         pass
 
+    # Reprise (etat local) : invariants informatifs, jamais bloquants.
+    try:
+        import importlib.util
+        ww_path = (Path(__file__).resolve().parent.parent / "runtimes" / "opencode"
+                   / "scripts" / "watch-work.py")
+        spec = importlib.util.spec_from_file_location("watch_work_reprise", ww_path)
+        ww = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ww)
+        for note in ww.validate_reprise_state(root):
+            skill_notes.append(f"[reprise] {note}")
+    except Exception:
+        pass
+
     if install_errors:
         print("Installation Sayrhazi echouee :")
         for error in install_errors:

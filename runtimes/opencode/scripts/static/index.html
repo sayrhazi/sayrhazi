@@ -9,7 +9,6 @@
 <div class="sidebar">
   <div class="sidebar-header">
     <h2>Sayrhazi</h2>
-    <span id="sidebar-version" class="badge">-</span>
   </div>
   <nav class="sidebar-nav">
     <h3>Tableau de bord</h3>
@@ -30,6 +29,7 @@
       <span id="status-badge" class="badge">-</span>
       <span id="watcher-status">-</span>
       <span id="running-agents" class="badge" style="margin-left:0.5rem;">-</span>
+      <span>Next agent : [<span id="header-next">-</span>]</span>
       <span id="quota-badge" class="badge bg-danger" style="margin-left:0.5rem;display:none;">QUOTA</span>
     </div>
     <div class="watcher-controls">
@@ -58,6 +58,10 @@
         <h4>Watcher</h4>
         <p id="card-watcher-status" class="badge">-</p>
         <p id="card-watcher-pid" style="font-size:0.8rem;color:var(--muted)">-</p>
+      </div>
+      <div class="card">
+        <h4>Next agent</h4>
+        <p id="card-next">-</p>
       </div>
     </div>
 

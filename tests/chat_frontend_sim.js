@@ -217,6 +217,7 @@ let infoPayload = null; // null => {ok: true} (aucun revert)
 let currentModelPayload = null; // null => {ok: true} (catalogue indisponible)
 let childrenPayload = null;    // null => aucun sous-agent listé
 let statusPayload = null;      // null => aucun statut de session
+let pendingPayload = null;     // null => aucune permission/question en attente
 
 function jsonResponse(payload) {
   return Promise.resolve({
@@ -300,6 +301,7 @@ const ctx = {
     if (u.indexOf("/api/chat/current-model") >= 0) return jsonResponse(currentModelPayload || { ok: true });
     if (u.indexOf("/children") >= 0) return jsonResponse(childrenPayload || { ok: true, children: [] });
     if (u.indexOf("/api/chat/session-status") >= 0) return jsonResponse(statusPayload || { ok: true, statuses: {} });
+    if (u.indexOf("/pending") >= 0) return jsonResponse(pendingPayload || { ok: true });
     if (u.indexOf("prompt_async") >= 0) { opencodeApplyRevertCommit(); return jsonResponse({ ok: true }); }
     if (u.indexOf("/api/chat/session") === 0) return jsonResponse({ ok: true, session_id: "ses_a" });
     return jsonResponse({ ok: true });
@@ -714,6 +716,37 @@ function resetChatState() {
     }
   `, ctx);
   check("question banner multi-séries : onglet Confirm présent", questionTabsEl.innerHTML.indexOf("Confirm") >= 0, true);
+
+  // 13c. Pas de doublon : une demande déjà traitée ne se rouvre pas (réponse
+  // serveur en retard ou événement SSE perdu), et un bandeau périmé se ferme.
+  resetChatState();
+  questionBannerEl.hidden = true;
+  vm.runInContext("if (typeof pendingQuestion !== 'undefined') pendingQuestion = null;", ctx);
+  pendingPayload = {
+    ok: true,
+    permission: [],
+    question: [{ id: "que_pend_1", sessionID: "ses_a",
+                 questions: [{ header: "Q", question: "Suite ?", options: [{ label: "Oui" }] }] }],
+  };
+  await ctx.refreshPendingQuiet();
+  check("pending ouvre le bandeau",
+    vm.runInContext("pendingQuestion && pendingQuestion.requestID", ctx), "que_pend_1");
+  ctx.submitQuestion();
+  await new Promise((r) => setTimeout(r, 100));
+  check("bandeau fermé après réponse",
+    vm.runInContext("pendingQuestion === null", ctx), true);
+  await ctx.refreshPendingQuiet(); // le serveur liste encore la demande : course
+  check("pas de réouverture en double",
+    vm.runInContext("pendingQuestion === null", ctx), true);
+  pendingPayload = null;
+  vm.runInContext(`
+    if (typeof openQuestionBanner === 'function') {
+      openQuestionBanner({ id: 'que_pend_2', sessionID: 'ses_a',
+        questions: [{ header: 'Q', question: 'Suite ?', options: [{ label: 'Oui' }] }] });
+    }`, ctx);
+  await ctx.refreshPendingQuiet(); // plus rien en attente côté serveur
+  check("bandeau périmé refermé",
+    vm.runInContext("pendingQuestion === null", ctx), true);
 
   // 14. Permission : modal de confirmation / choix d'option
   resetChatState();
@@ -1192,6 +1225,41 @@ function resetChatState() {
   delete ctx.requestAnimationFrame;
   delete ctx.cancelAnimationFrame;
   statusPayload = null;
+
+  // 23. Pastilles de pied de message : U côté user, monogramme côté agent.
+  resetChatState();
+  messagesPayload = { ok: true, messages: SIX_MESSAGES.slice() };
+  infoPayload = null;
+  await ctx.loadSessionMessages("ses_a");
+  const firstUser = convEl.children.find((el) => el.classList.contains("user"));
+  const userRow = firstUser && firstUser.children[0];
+  const userCol = userRow && userRow.children[0];
+  const userAvatar = userRow && userRow.children[1];
+  check("avatar U a droite de la colonne user",
+    userAvatar && userAvatar.classList.contains("avatar-user") ? userAvatar.textContent : "", "U");
+  check("avatar user hors de la ligne heure/copy/revert",
+    userCol.children[1].textContent.indexOf("avatar") < 0, true);
+  resetChatState();
+  messagesPayload = { ok: true, messages: [
+    { role: "agent", text: "Partiel", message_id: "msg_a_mid", seq: 1, series_end: false,
+      items: [{ kind: "text", text: "Partiel", part_id: "prt_mid" }] },
+    { role: "agent", text: "Fini", message_id: "msg_a_foot", seq: 2, series_end: true,
+      items: [{ kind: "text", text: "Fini", part_id: "prt_foot" }] }] };
+  await ctx.loadSessionMessages("ses_a");
+  const footHtml = convEl.children.map((c) => String(c._html || "")).join("\n");
+  check("avatar agent et fragments dans un parent unique",
+    footHtml.indexOf("chat-row--agent") >= 0 && footHtml.indexOf("chat-col--agent") >= 0, true);
+  check("une pastille par bloc agent", (footHtml.match(/avatar-agent/g) || []).length, 2);
+  check("fin de serie marquee pour la pastille visible",
+    (footHtml.match(/chat-row--series-end/g) || []).length, 1);
+  const mono = footHtml.match(/avatar-agent[^>]*>([A-Za-z]{2})</);
+  check("avatar agent = 2 lettres", mono ? mono[1].length : 0, 2);
+  resetChatState();
+  ctx.renderStreamItemInPlace({ message_id: "msg_live", role: "agent" },
+    { kind: "text", text: "En direct", part_id: "prt_live" });
+  const liveRows = convEl.querySelectorAll(".chat-row--agent");
+  check("avatar visible en direct pendant la reponse",
+    liveRows.length >= 1 && liveRows[liveRows.length - 1].classList.contains("is-last-avatar"), true);
 
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");
 })();

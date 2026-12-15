@@ -19,6 +19,7 @@ output:
     - corrections recommandees
     - limites
     - verdict
+    - next_agents (uniquement si CORRECTIONS NECESSAIRES : build-front|build-back|architect, suggestion)
   verdicts:
     - VALIDÉ
     - VALIDÉ AVEC RÉSERVES
@@ -28,3 +29,4 @@ permissions:
 rules:
   - audit limite aux zones concernees
   - aucun secret revele dans le rapport
+  - suggere le proprietaire du correctif (next_agents), sans lancer d'agent

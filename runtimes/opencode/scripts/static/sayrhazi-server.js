@@ -203,6 +203,37 @@ const AGENT_DISPLAY_NAME = {
   backend: "Bamse"
 };
 
+// Couleur d'identite par agent (remplie depuis /api/data, frontmatter des fiches).
+const AGENT_COLORS = {};
+
+// Monogramme de pied de bulle : 2 premieres lettres du nom affiche.
+function agentMonogram(agentFile) {
+  const name = getAgentDisplayName(agentFile || "");
+  return (name || "Agent").slice(0, 2);
+}
+
+function agentAvatarHtml(agentFile, extraClass) {
+  const color = AGENT_COLORS[agentFile] || "";
+  const style = color ? ' style="--agent:' + escAttr(color) + '"' : "";
+  return '<span class="avatar avatar-agent' + (extraClass ? " " + extraClass : "") + '"' + style +
+    ' aria-hidden="true" title="' + escAttr(getAgentDisplayName(agentFile || "")) + '">' +
+    esc(agentMonogram(agentFile)) + '</span>';
+}
+
+// Une seule pastille visible par série : les blocs intermédiaires gardent la
+// colonne réservée (même largeur) pour que tous les fragments restent alignés.
+// La pastille du dernier bloc reste affichée pendant la réponse (SSE live),
+// sans attendre la fin de la série.
+function markLastAgentRow() {
+  const conv = document.getElementById("chat-conversation");
+  if (!conv || !conv.querySelectorAll) return;
+  const rows = conv.querySelectorAll(".chat-row--agent");
+  if (!rows || !rows.length) return;
+  rows.forEach((row, index) => {
+    row.classList.toggle("is-last-avatar", index === rows.length - 1);
+  });
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   // Vider complètement le sessionStorage pour éviter toute restauration d'ancien état
   // (les stashs de revert sont conservés : ils servent à re-remplir la saisie
@@ -443,11 +474,38 @@ function renderDashboard(data) {
     }
   }
 
-  // Cartes récapitulatives
+  // Cartes récapitulatives (compactes ; détail complet en infobulle)
   document.getElementById("card-scope").textContent = data.scope;
-  document.getElementById("card-controls").textContent =
-    Object.entries(data.controls).map(kv => kv[0] + "=" + kv[1]).join(" · ") || "-";
-  document.getElementById("card-archived").textContent = data.archived.join(", ") || "-";
+  const controlsEl = document.getElementById("card-controls");
+  const controls = Object.entries(data.controls || {});
+  const actifs = controls.filter(([, v]) => String(v).toUpperCase() !== "NON REQUIS");
+  const nonRequis = controls.length - actifs.length;
+  const ctlClass = (v) => {
+    const s = String(v).toUpperCase();
+    if (s === "OK") return "ctl-ok";
+    if (s === "KO") return "ctl-ko";
+    if (s.indexOf("ATTENTE") >= 0) return "ctl-wait";
+    return "ctl-off";
+  };
+  if (controlsEl) {
+    controlsEl.innerHTML = (actifs.map(([k, v]) =>
+      '<span class="ctl ' + ctlClass(v) + '">' + esc(k) + " " + esc(v) + "</span>").join("") +
+      (nonRequis ? '<span class="ctl ctl-off">+' + nonRequis + " non requis</span>" : "")) || "-";
+    controlsEl.title = controls.map(([k, v]) => k + "=" + v).join(" · ");
+  }
+  const archivedEl = document.getElementById("card-archived");  const archived = Array.isArray(data.archived) ? data.archived : [];
+  if (archivedEl) {
+    archivedEl.innerHTML = archived.length
+      ? '<span class="archived-count">' + archived.length + "</span>" + 
+        '<span class="archived-last">' + esc(archived[archived.length - 1]) + "</span>"
+      : "-";
+    archivedEl.title = archived.join(", ");
+  }
+  // Prochain agent manuel : en-tête et carte, même valeur.
+  ["header-next", "card-next"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = data.next_agent || "-";
+  });
 
   // Carte Watcher : état + PID si en cours
   const watcher = data.watcher || "arrêté";
@@ -471,6 +529,7 @@ function renderDashboard(data) {
   const agentRunning = (role) => running.includes(role);
 
   data.agents.forEach(a => {
+    AGENT_COLORS[a.agent_file] = a.color || "";
     const tr = document.createElement("tr");
     tr.dataset.agentFile = a.agent_file;
     tr.style.cursor = "pointer";
@@ -1335,8 +1394,24 @@ function renderStreamItemInPlace(msg, item) {
     block = document.createElement("div");
     block.className = "chat-message agent";
     block.dataset.messageId = msg.message_id;
+    const row = document.createElement("div");
+    row.className = "chat-row chat-row--agent";
+    const avatar = document.createElement("span");
+    avatar.className = "avatar avatar-agent";
+    const color = AGENT_COLORS[selectedChatAgent] || "";
+    if (color) avatar.style.setProperty("--agent", color);
+    avatar.textContent = agentMonogram(selectedChatAgent);
+    avatar.setAttribute("aria-hidden", "true");
+    const col = document.createElement("div");
+    col.className = "chat-col chat-col--agent";
+    row.appendChild(avatar);
+    row.appendChild(col);
+    block.appendChild(row);
     container.appendChild(block);
+    markLastAgentRow();
   }
+  // Les fragments streamés vivent dans la colonne (même bord que le bloc complet).
+  const host = block.querySelector(".chat-col--agent") || block;
   const itemHtml = renderAgentItemHtml(item, msg.role || "agent");
   const existing = block.querySelector('[data-part-id="' + cssEscape(item.part_id || "") + '"]');
   if (existing) {
@@ -1344,11 +1419,11 @@ function renderStreamItemInPlace(msg, item) {
   } else {
     const wrapper = document.createElement("div");
     wrapper.innerHTML = itemHtml;
-    const foot = block.querySelector('.agent-block-foot');
+    const foot = host.querySelector('.agent-block-foot');
     while (wrapper.firstChild) {
       const node = wrapper.firstChild;
-      if (foot) block.insertBefore(node, foot);
-      else block.appendChild(node);
+      if (foot) host.insertBefore(node, foot);
+      else host.appendChild(node);
     }
   }
   const newEl = block.querySelector('[data-part-id="' + cssEscape(item.part_id || "") + '"]');
@@ -2758,6 +2833,9 @@ function isDefaultSessionTitle(title) {
 // ===
 var pendingPermission = null;
 var pendingQuestion = null;
+// Demandes deja repondues/annulees : empeche une reponse en retard du serveur
+// (ou une reponse SSE perdue) de rouvrir le meme bandeau en double.
+var resolvedQuestionIds = new Set();
 
 function permissionKind(req) {
   var meta = (req && req.metadata) || {};
@@ -2904,7 +2982,20 @@ async function refreshPendingQuiet() {
     var perms = Array.isArray(data.permission) ? data.permission : [];
     var ques = Array.isArray(data.question) ? data.question : [];
     if (perms.length && !pendingPermission) openPermissionModal(perms[0]);
-    if (ques.length && !pendingQuestion) openQuestionBanner(ques[0]);
+    if (ques.length) {
+      // Ne rouvre jamais une demande deja traitee (reponse serveur en retard).
+      if (!pendingQuestion && !resolvedQuestionIds.has(questionRequestId(ques[0]))) {
+        openQuestionBanner(ques[0]);
+      }
+    } else if (pendingQuestion && !pendingQuestion.sessionID) {
+      pendingQuestion = null;
+      renderQuestionBanner();
+    } else if (pendingQuestion && pendingQuestion.sessionID === currentSessionId) {
+      // Plus rien en attente cote serveur : le bandeau est perime (repondu
+      // ailleurs, TUI, ou evenement SSE perdu).
+      pendingQuestion = null;
+      renderQuestionBanner();
+    }
   } catch (err) {
     console.error("[pending] chargement silencieux impossible", err);
   }
@@ -2944,6 +3035,8 @@ async function loadSessionMessages(sessionId, sessionTitle) {
     // Un focus programme du chargement precedent ne doit pas survivre a ce
     // nouveau chargement (ni a l'envoi qui suit).
     cancelChatInputFocus();
+    // Les demandes resolues appartenaient a la discussion quittee.
+    resolvedQuestionIds.clear();
     // Quitter une discussion coupe le suivi des sous-agents ouverts ; il sera
     // reconnecté au retour, quand le bloc Task sera rendu de nouveau.
     if (typeof disconnectAllSubagentStreams === "function") disconnectAllSubagentStreams();
@@ -3548,8 +3641,8 @@ function detectToolsInText(text) {
   if (!text) return [];
   var tools = [];
   var simplified = text.replace(/[ \t]+/g, " ");
-  // Cherche les motifs → Read, � Edit, → Write, � Patch n'importe où dans le texte
-  var regex = /([→�])\s*(Read|Edit|Write|Patch)\s+([^\r\n]*?)(?=\s*(?:[→�]\s*(?:Read|Edit|Write|Patch)|$))/gi;
+  // Cherche les motifs → Read, ? Edit, → Write, ? Patch n'importe où dans le texte
+  var regex = /([→?])\s*(Read|Edit|Write|Patch)\s+([^\r\n]*?)(?=\s*(?:[→?]\s*(?:Read|Edit|Write|Patch)|$))/gi;
   var match;
   while ((match = regex.exec(simplified)) !== null) {
     var arrow = match[1];
@@ -3619,7 +3712,7 @@ function renderDetectedTools(tools, rawText) {
   for (var i = 0; i < tools.length; i++) {
     var t = tools[i];
     if (t.isDiff) {
-      // Pour les détections inline (→ Write, � Edit, → Patch) dans un message agent,
+      // Pour les détections inline (→ Write, ? Edit, → Patch) dans un message agent,
       // le texte brut peut contenir plusieurs outils : on ne peut pas associer
       // fiablement le 'content' à chaque outil. On affiche juste badge + fichier.
       // Le contenu s'affichera via renderSplitDiff quand newContent est disponible.
@@ -3938,7 +4031,7 @@ function renderToolDiff(tool, file, text, rawText, running) {
     '</div>';
 }
 
-// Diff avec jsdiff (même bibliothèque qu'OpenCode) - split view colonnes左��.
+// Diff avec jsdiff (même bibliothèque qu'OpenCode) - split view colonnes gauche/droite.
 function splitLineHtml(num, content, type) {
   var n = num !== null ? '<span class="split-num">' + num + '</span>' : '<span class="split-num"> </span>';
   return '<div class="split-line split-' + type + '">' + n + '<span class="split-content">' + esc(content || "") + '</span></div>';
@@ -4655,8 +4748,16 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
   // Uniquement pour les messages agent : les messages user passent par le rendu classique.
   if (items && items.length && role === "agent") {
     div.className = "chat-message agent";
-    div.innerHTML = renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider);
+    // Parent unique : colonne pastille + colonne fragments (tous alignes).
+    div.innerHTML =
+      '<div class="chat-row chat-row--agent' + (seriesEnd ? ' chat-row--series-end' : '') + '">' +
+        agentAvatarHtml(selectedChatAgent) +
+        '<div class="chat-col chat-col--agent">' +
+          renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider) +
+        '</div>' +
+      '</div>';
     container.appendChild(div);
+    markLastAgentRow();
     wireAgentBlock(div);
     scrollChatToBottom();
     return;
@@ -4741,7 +4842,7 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
     return;
   }
 
-  // Détecter les outils inline (→ Read, � Edit, → Write, � Patch) dans les messages agent
+  // Détecter les outils inline (→ Read, ? Edit, → Write, ? Patch) dans les messages agent
   if (role === "agent" && !isReasoning) {
     var detectedTools = detectToolsInText(text || "");
     if (detectedTools.length > 0) {
@@ -4911,8 +5012,19 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
       ev.stopPropagation();
       copyTextToClipboard(text || "", ev.currentTarget);
     });
-    div.appendChild(bubble);
-    div.appendChild(timeEl);
+    const col = document.createElement("div");
+    col.className = "chat-col chat-col--user";
+    col.appendChild(bubble);
+    col.appendChild(timeEl);
+    const row = document.createElement("div");
+    row.className = "chat-row chat-row--user";
+    row.appendChild(col);
+    const userAvatar = document.createElement("span");
+    userAvatar.className = "avatar avatar-user";
+    userAvatar.setAttribute("aria-hidden", "true");
+    userAvatar.textContent = "U";
+    row.appendChild(userAvatar);
+    div.appendChild(row);
     container.appendChild(div);
     setupUserFold(div);
     scrollChatToBottom();
@@ -4921,8 +5033,26 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
 
   timeEl.textContent = time + (duration ? " · " + duration : "");
   bubble.appendChild(timeEl);
-
-  div.appendChild(bubble);
+  if (role === "agent") {
+    const row = document.createElement("div");
+    row.className = "chat-row chat-row--agent" + (seriesEnd ? " chat-row--series-end" : "");
+    const col = document.createElement("div");
+    col.className = "chat-col chat-col--agent";
+    col.appendChild(bubble);
+    const avatar = document.createElement("span");
+    avatar.className = "avatar avatar-agent";
+    const color = AGENT_COLORS[selectedChatAgent] || "";
+    if (color) avatar.style.setProperty("--agent", color);
+    avatar.textContent = agentMonogram(selectedChatAgent);
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.title = getAgentDisplayName(selectedChatAgent);
+    row.appendChild(avatar);
+    row.appendChild(col);
+    div.appendChild(row);
+    markLastAgentRow();
+  } else {
+    div.appendChild(bubble);
+  }
   container.appendChild(div);
   scrollChatToBottom();
 }
@@ -6318,12 +6448,21 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnStop) btnStop.addEventListener("click", (e) => { e.preventDefault(); stopWatcher(); });
 });
 // === Question banner (agent asks) ================================================================
+// Identifiant stable quelle que soit la forme de la demande (SSE ou /pending).
+function questionRequestId(props) {
+  if (!props) return "";
+  return String(props.id || props.requestID || (props.request && props.request.id) || "");
+}
+
 function openQuestionBanner(props) {
-  if (!props || !props.id) return;
+  if (!props) return;
+  var requestId = questionRequestId(props);
+  if (!requestId) return;
+  if (resolvedQuestionIds.has(requestId)) return;
+  if (pendingQuestion && pendingQuestion.requestID === requestId) return;
   var questions = Array.isArray(props.questions) ? props.questions : [];
-  if (props.id && pendingQuestion && pendingQuestion.requestID === props.id) return;
   pendingQuestion = {
-    requestID: props.id,
+    requestID: requestId,
     sessionID: props.sessionID || currentSessionId,
     questions: questions,
     answers: [],
@@ -6516,6 +6655,7 @@ function submitQuestion() {
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({ answers: answers })
   }).then(function () {
+    resolvedQuestionIds.add(String(rid));
     pendingQuestion = null;
     renderQuestionBanner();
   }).catch(function (err) { console.error("[question] submit erreur", err); });
@@ -6530,6 +6670,7 @@ function cancelQuestion() {
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({})
   }).finally(function () {
+    resolvedQuestionIds.add(String(rid));
     pendingQuestion = null;
     renderQuestionBanner();
   });

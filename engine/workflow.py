@@ -35,7 +35,8 @@ REPORT_PRODUCERS = {
     "qa.txt": "qa",
 }
 
-KNOWN_CONDITIONS = ("security_required", "visual_qa_required", "design_required")
+KNOWN_CONDITIONS = ("security_required", "visual_qa_required", "design_required",
+                    "frontend_qa_required", "frontend_qa_avant_backend")
 
 
 class WorkflowError(ValueError):
