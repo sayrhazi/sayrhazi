@@ -1,0 +1,51 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  tests:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Tests du noyau
+        run: python tests/test_core.py
+
+      - name: Reproductibilite des services (2 passes)
+        run: |
+          python -m unittest tests.test_core.TestServices
+          python -m unittest tests.test_core.TestServices
+
+      - name: Tests d'integration et CLI
+        if: runner.os == 'Linux'
+        run: |
+          python tests/test_integration.py
+          python tests/test_cli.py
+
+      - name: Simulation front-end
+        if: runner.os == 'Linux'
+        run: node tests/chat_frontend_sim.js runtimes/opencode/scripts/static/sayrhazi-server.js
+
+      - name: Coherence du noyau
+        if: runner.os == 'Linux'
+        run: |
+          python engine/renderer.py --check
+          python engine/bump_version.py --check
+
+      - name: Packaging npm (sans publication)
+        if: runner.os == 'Linux'
+        run: npm pack --dry-run

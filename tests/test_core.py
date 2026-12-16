@@ -497,6 +497,31 @@ class TestFullstackWatcher(unittest.TestCase):
         self.assertEqual(names, ["backend.txt", "fullstack.txt", "plan.txt", "review.txt"])
 
 
+class TestPermissions(unittest.TestCase):
+    def test_permissions_agents(self):
+        import json as _json
+        from permissions import agent_permissions, validate_mcp_permissions
+        with tempfile.TemporaryDirectory() as tmp:
+            opencode = Path(tmp)
+            agents = opencode / "agent"
+            agents.mkdir()
+            (agents / "ali.md").write_text(
+                '---\ndescription: x\nmode: primary\npermission:\n  playwright_*: allow\n---\n',
+                encoding="utf-8")
+            (agents / "bamse.md").write_text(
+                '---\ndescription: y\npermission:\n  playwright_*: allow\n---\n',
+                encoding="utf-8")
+            (opencode / "opencode.json").write_text(
+                _json.dumps({"permission": {"playwright_*": "deny"}}), encoding="utf-8")
+            self.assertEqual(agent_permissions(agents / "ali.md"), {"playwright_*": "allow"})
+            notes = validate_mcp_permissions(opencode)
+            self.assertEqual(len(notes), 1, notes)
+            self.assertIn("bamse.md", notes[0])
+            (opencode / "opencode.json").write_text(
+                _json.dumps({"permission": {"playwright_*": "allow"}}), encoding="utf-8")
+            self.assertTrue(any("refus global" in n for n in validate_mcp_permissions(opencode)))
+
+
 class TestArchive(unittest.TestCase):
     def _project(self, fullstack_content=None):
         import tempfile

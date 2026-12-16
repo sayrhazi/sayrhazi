@@ -1,4 +1,13 @@
-﻿## 0.18.1 - 2026-12-13
+## 0.19.0 - 2026-12-15
+
+- Hifadhui : en fullstack, il audite la section frontend d'Ali ET la section backend de Bamse, ainsi que leurs interactions, en concentrant l'effort frontend sur les surfaces sensibles ; son rapport liste les surfaces examinées et non couvertes. Son contrat d'entrée n'exige plus `backend.txt` : `backend.txt`/`frontend.txt`/`fullstack.txt` sont optionnels, le scope décide.
+- Permissions MCP : `tunda` signale toute permission MCP accordée à un agent non prévu (seuls Ali et Zawadi peuvent recevoir Playwright) et tout refus global absent ; documenté dans `docs/agents.md` et `docs/automation.md`. Nouveau module `engine/permissions.py`.
+- CI : workflow GitHub Actions sur pull requests et `main`, matrice Ubuntu + Windows (tests du noyau partout, `TestServices` rejoué deux fois), suites complètes, simulation front-end, contrôle renderer/versions et `npm pack --dry-run` sous Ubuntu - aucune publication.
+- Bandeau d'erreur : le message r?el du fournisseur remplace le libell? g?n?rique ? Upstream request failed ? ; les erreurs de quota sont libell?es en fran?ais et ouvrent un modal Sayrhazi ? Limite gratuite atteinte ? (invitation OpenCode Go, lien opencode.ai/go, d?dupliqu? par tour), le d?tail brut restant dans le bouton info.
+- Chat : un bloc collé multi-lignes (console, logs, code) est rendu en texte brut à espaces préservés, sans interprétation Markdown - fini le texte barré ou les listes involontaires des sorties terminal ; les mentions @fichier restent colorées. Une image sans URL affichable (`data:`/`http`) n'affiche plus d'`<img>` cassée. L'image jointe s'affiche dès l'envoi (URL et mime conservés dans la bulle live), dans l'ordre de lecture align?e ? droite avec la bulle utilisateur et aux mêmes dimensions (64x64) que la vignette de saisie.
+- Dashboard : favicon Sayrhazi (`assets/favicon.png` et `assets/favicon.ico`) référencé dans `index.html` et servi par le serveur sur `/assets/favicon.png`, `/favicon.ico` et `/assets/favicon.ico`.
+
+## 0.18.1 - 2026-12-13
 
 - Routage par livrable et séquence des contrôles : `qa_frontend` piloté par `frontend_qa` du plan (verrou de Bamse si `avant_backend`, report sans succès compté sinon), puis `review` -> `security` (si requise) -> QA intégrée ; un verdict bloquant arrête la chaîne au lieu de lancer les trois agents en parallèle.
 - Triage Lawibrahim : tout verdict non conforme passe par l'architecte, qui consigne `reprise`, `next_agents` et `controls_to_replay` dans le plan - le watcher route depuis cette décision (le `next_agents` d'un rapport n'est qu'une suggestion), un seul lancement par agent et tâche, seuls les contrôles affectés sont rejoués, garde anti-boucle conservée.

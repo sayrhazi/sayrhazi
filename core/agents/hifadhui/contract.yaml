@@ -3,7 +3,12 @@ input:
   required:
     - sayrhazi.yaml
     - AGENTS.md
+  optional:
     - backend.txt
+    - frontend.txt
+    - fullstack.txt
+    - captures
+    - rendu navigateur
 output:
   report: security.txt
   contains:
@@ -30,3 +35,4 @@ rules:
   - audit limite aux zones concernees
   - aucun secret revele dans le rapport
   - suggere le proprietaire du correctif (next_agents), sans lancer d'agent
+  - fullstack : audite les deux sections (frontend Ali, backend Bamse) et leurs interactions, et liste les surfaces examinees et non couvertes

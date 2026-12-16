@@ -212,6 +212,14 @@ def main() -> int:
         except (OSError, json.JSONDecodeError) as exc:
             ko(f"opencode.json invalide: {exc}")
 
+    # 5b. permissions MCP : seuls les agents prevus peuvent en recevoir
+    try:
+        from permissions import validate_mcp_permissions
+        for note in validate_mcp_permissions(opencode):
+            warn(note)
+    except ImportError:
+        pass
+
     # 6. runtime/dashboard : servi depuis le noyau installe (non copie dans le projet)
     core_server = Path(__file__).resolve().parent.parent.parent / "runtimes" / "opencode" / "scripts" / "sayrhazi-serveur.py"
     if core_server.is_file():

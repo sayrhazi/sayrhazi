@@ -595,6 +595,17 @@ function resetChatState() {
   ctx.updateSendButtonAvailability();
   check("espaces seuls comptent comme une saisie vide", sendBtnEl.disabled, true);
 
+  // 11b. Image jointe : affichee dans la bulle des l'envoi, sans refresh.
+  resetChatState();
+  inputEl.value = "image";
+  vm.runInContext("composerAttachments = [{url: 'data:image/png;base64,AAA', filename: 'x.png', mime: 'image/png'}];", ctx);
+  const sendingImg = ctx.sendChatMessage();
+  sendingImg.catch(() => {});
+  const liveHtml = allText(convEl);
+  check("image jointe visible des l'envoi", liveHtml.indexOf("chat-user-image") >= 0
+    && liveHtml.indexOf("data:image/png") >= 0, true);
+  await sendingImg;
+
   // 12. Composer : le modèle choisi (et sa variante) sont transmis dans prompt_async
   resetChatState();
   messagesPayload = { ok: true, messages: [] };
@@ -794,6 +805,21 @@ function resetChatState() {
     check("bandeau retry = mode orange",
       agentErrorBannerEl.className.indexOf("--retry") >= 0, true);
     check("info masquee en retry", agentErrorBannerInfoEl.hidden, true);
+    // Le message reel du fournisseur (RetryPart) prime sur le libelle generique.
+    vm.runInContext(`
+      showAgentRetryBanner({ attempt: 1, error_message: 'Free usage exceeded, subscribe to Go',
+                             error_status: 429, next: Date.now() + 60000 });
+    `, ctx);
+    check("bandeau retry affiche le message du fournisseur (francais)",
+      agentErrorBannerTextEl.textContent.indexOf("Limite d'usage gratuite atteinte") >= 0, true);
+    check("bandeau retry affiche le statut",
+      agentErrorBannerTextEl.textContent.indexOf("[429]") >= 0, true);
+    check("quota detecte (message fournisseur)",
+      vm.runInContext("isQuotaError({ message: 'Free usage exceeded, subscribe to Go' })", ctx), true);
+    check("quota detecte (statut 402)",
+      vm.runInContext("isQuotaError({ message: 'Payment required', statusCode: 402 })", ctx), true);
+    check("erreur ordinaire non quota",
+      vm.runInContext("isQuotaError({ message: 'File not found' })", ctx), false);
   } catch (e) {
     console.error("retry banner err:", e);
     check("bandeau retry rendu", false, true);
@@ -1260,6 +1286,16 @@ function resetChatState() {
   const liveRows = convEl.querySelectorAll(".chat-row--agent");
   check("avatar visible en direct pendant la reponse",
     liveRows.length >= 1 && liveRows[liveRows.length - 1].classList.contains("is-last-avatar"), true);
+
+  // 24. Bloc collé multi-lignes (console) : texte brut, sans Markdown.
+  resetChatState();
+  messagesPayload = { ok: true, messages: [
+    { role: "user", text: "lawi@datasas:$ cd ~\n~~b~~\n- c", message_id: "msg_u_plain", seq: 1 }] };
+  await ctx.loadSessionMessages("ses_a");
+  const plain = convEl.querySelectorAll(".chat-bubble-body--plain");
+  check("bloc colle rendu en texte brut", plain.length, 1);
+  check("markdown non interprete dans un bloc colle",
+    String(plain[0] && plain[0]._html).indexOf("~~b~~") >= 0, true);
 
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");
 })();
