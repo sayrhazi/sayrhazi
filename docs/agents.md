@@ -54,6 +54,10 @@ Le modèle doit exister dans la base d'OpenCode. Sa fenêtre de contexte se déc
 
 Ce registre est un **relevé ponctuel**, pas un catalogue officiel : les modèles listés étaient accessibles à la date indiquée (`verified_at`) et un fournisseur peut les retirer ou les rendre payants à tout moment (constaté : des modèles apparaissent et disparaissent d'une semaine à l'autre). Une présence dans ce fichier ne signifie donc **jamais** qu'un modèle est gratuit. Le serveur l'aligne sur le catalogue OpenCode actuel au démarrage : seuls les modèles encore proposés restent inscrits, avec les modèles `opencode` gratuits en tête.
 
+## Permissions MCP
+
+Les permissions d'outils sont minimales : tout MCP est refusé par défaut dans `.opencode/opencode.json` (`playwright_*: deny`), et seuls **Ali** (observation du rendu) et **Zawadi** (tests) peuvent recevoir `playwright_*: allow` dans leur fiche. Aucun autre agent ne doit hériter d'un MCP. `tunda sayrhazi` signale toute permission MCP accordée à un agent non prévu et tout refus global absent ; il ne l'accorde ni ne le retire jamais.
+
 ## Identité visuelle
 
 Chaque agent déclare sa couleur en frontmatter (`color`, hexadécimal `#RRGGBB` exigé par OpenCode) : Lawibrahim `#8B5CF6`, Ali `#3B82F6`, Bamse `#22C55E`, Hadji `#F59E0B`, Hifadhui `#EF4444`, Zawadi `#14B8A6`.

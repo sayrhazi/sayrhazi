@@ -2054,6 +2054,23 @@ class ServerHandler(_mod.Handler):
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             pass
 
+    def _send_binary_file(self, path: Path, content_type: str) -> None:
+        try:
+            body = path.read_bytes()
+        except OSError:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            pass
+
     def do_GET(self):
         # Routes API
         if self.path == "/api/worker/status":
@@ -2136,6 +2153,12 @@ class ServerHandler(_mod.Handler):
             return
 
         # Fichiers statiques et autres (déléguer à sayrhazi-modules.Handler)
+        if self.path == "/assets/favicon.png":
+            self._send_binary_file(STATIC_DIR / "assets" / "favicon.png", "image/png")
+            return
+        if self.path in ("/favicon.ico", "/assets/favicon.ico"):
+            self._send_binary_file(STATIC_DIR / "assets" / "favicon.ico", "image/x-icon")
+            return
         if self.path == "/sayrhazi-server.js":
             self._send_file(STATIC_DIR / "sayrhazi-server.js", "application/javascript")
             return

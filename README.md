@@ -10,7 +10,7 @@
 ║    \___ \ / _` | | | | '__| '_ \ / _` |_  / | |   ║
 ║     ___) | (_| | |_| | |  | | | | (_| |/ /__| |   ║
 ║    |____/ \__,_|\__, |_|  |_| |_|\__,_/_____|_|   ║
-║                 |___/  v0.18.1 - sayrhazi         ║
+║                 |___/  v0.19.0 - sayrhazi         ║
 ║                                                   ║
 ╚═══════════════════════════════════════════════════╝
 ```
@@ -210,3 +210,12 @@ Pour ajouter un agent : créer `core/agents/<nom>/{agent.yaml,instructions.md,co
 ## Versionnement
 
 Le noyau est versionné séparément des projets (voir `CHANGELOG.md`, tags `v0.x.y`). Après modification des agents ou templates, déployer la nouvelle copie projet par projet (`Sayrhazi .` met à jour agents et watcher sans écraser la config).
+
+## Intégration continue
+
+`.github/workflows/tests.yml` s'exécute sur chaque pull request et sur `main` :
+
+- **Ubuntu et Windows** : tests du noyau, puis `TestServices` rejoué deux fois (reproductibilité) ;
+- **Ubuntu** : tests d'intégration et CLI, simulation front-end, cohérence `renderer`/versions, `npm pack --dry-run` (sans publication).
+
+Un test en échec fait échouer le job ; ce workflow ne publie rien.

@@ -898,14 +898,21 @@ function renderAgentErrorBanner() {
   banner.className = "agent-error-banner agent-error-banner--" + agentErrorState.mode;
   if (icon) icon.textContent = agentErrorState.mode === "retry" ? "△" : "✕";  if (textEl) {
     if (agentErrorState.mode === "retry") {
-      textEl.textContent = "Upstream request failed" +
+      // Message reel du fournisseur (ex. « Free usage exceeded ») quand il est
+      // connu, en francais pour un quota ; libelle generique seulement en dernier recours.
+      var retryLabel = isQuotaError(agentErrorState)
+        ? quotaLabelFr(agentErrorState)
+        : (agentErrorState.message || "Upstream request failed");
+      textEl.textContent = retryLabel +
         (agentErrorState.statusCode ? " [" + agentErrorState.statusCode + "]" : "") +
         " · " + formatAgentErrorCountdown() +
         " · attempt #" + (agentErrorState.attempt || 0);
     } else {
       var short = agentErrorState.statusCode ? " [" + agentErrorState.statusCode + "]" : "";
-      textEl.textContent = "Upstream request failed" + short +
-        (agentErrorState.message ? " · " + agentErrorState.message : "");
+      var finalLabel = isQuotaError(agentErrorState)
+        ? quotaLabelFr(agentErrorState)
+        : (agentErrorState.message || agentErrorState.name || "Upstream request failed");
+      textEl.textContent = finalLabel + short;
     }
   }
   if (info) info.hidden = agentErrorState.mode !== "final";
@@ -926,14 +933,56 @@ function cancelAgentErrorTimers() {
   if (agentErrorCountdownTimer) { clearInterval(agentErrorCountdownTimer); agentErrorCountdownTimer = null; }
 }
 
+// Quota gratuit atteint : même invite que la TUI, en modal Sayrhazi.
+var lastQuotaModalKey = "";
+
+function isQuotaError(err) {
+  var text = String((err && (err.message || err.error)) || "") + " " +
+    String((err && err.name) || "");
+  return /free (usage|limit)|usage exceeded|limit reached|quota|subscribe to go/i.test(text) ||
+    Number(err && err.statusCode) === 402;
+}
+
+// Libelle francais : l'interface Sayrhazi reste en francais, le message brut
+// du fournisseur reste accessible dans le corps de la reponse (bouton info).
+function quotaLabelFr(err) {
+  var text = String((err && (err.message || err.error)) || "");
+  if (/free (usage|limit)|usage exceeded|limit reached/i.test(text)) return "Limite d'usage gratuite atteinte";
+  if (/rate limit|too many requests/i.test(text)) return "Limite de debit atteinte";
+  if (/quota/i.test(text)) return "Quota du fournisseur atteint";
+  return "Limite du fournisseur atteinte";
+}
+
+function showQuotaModal(err) {
+  var message = quotaLabelFr(err);
+  if (message === lastQuotaModalKey) return;
+  lastQuotaModalKey = message;
+  sayrhaziModal({
+    icon: "$",
+    title: "Limite gratuite atteinte",
+    bodyHTML:
+      "<p>" + esc(message) + ".</p>" +
+      "<p>Pour un accès fiable aux meilleurs modèles open-source, OpenCode propose " +
+      "<strong>OpenCode Go</strong>, à partir de 5 $/mois.</p>" +
+      '<p><a class="sayrhazi-modal-link" href="https://opencode.ai/go" ' +
+      'target="_blank" rel="noopener noreferrer">opencode.ai/go</a></p>',
+    cancelLabel: "Plus tard",
+    confirmLabel: "Voir OpenCode Go",
+    onConfirm: function () {
+      try { window.open("https://opencode.ai/go", "_blank", "noopener"); } catch (e) { /* ignore */ }
+    },
+  });
+}
+
 function showAgentRetryBanner(ev) {
   cancelAgentErrorTimers();
   agentErrorState = {
     mode: "retry",
     attempt: Number(ev.attempt || 0),
-    message: String(ev.message || ""),
+    // Le RetryPart porte error_message / error_status (alias acceptes).
+    message: String(ev.message || ev.error_message || ""),
     next: Number(ev.next || 0) || Date.now() + 5000,
-    statusCode: ev.statusCode || null,
+    statusCode: ev.statusCode || ev.error_status || null,
   };
   renderAgentErrorBanner();
   agentErrorCountdownTimer = setInterval(function () {
@@ -944,6 +993,7 @@ function showAgentRetryBanner(ev) {
       agentErrorCountdownTimer = null;
     }
   }, 1000);
+  if (isQuotaError(agentErrorState)) showQuotaModal(agentErrorState);
 }
 
 function showAgentFinalBanner(err) {
@@ -972,6 +1022,7 @@ function showAgentFinalBanner(err) {
   };
   hideAgentWorkingIndicator();
   renderAgentErrorBanner();
+  if (isQuotaError(err)) showQuotaModal(err);
 }
 
 function hideAgentErrorBanner() {
@@ -3418,13 +3469,17 @@ async function sendChatMessage() {
       file: filename,
       filename: filename,
       directory: !!a.directory,
-      size: a.size
+      size: a.size,
+      // URL et mime conserves : l'image s'affiche des l'envoi, sans refresh.
+      url: a.url,
+      mime: a.mime
     };
   });
   appendChatMessage("user", liveText, new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), false, false, null, false, null, null, null, null, null, null, null, null, null, liveItems);
   // Envoi en cours : le focus programme du chargement de session est annule
   // immediatement, il ne doit plus se declencher apres coup.
   cancelChatInputFocus();
+  lastQuotaModalKey = ""; // un nouveau tour peut redemander le modal quota
   input.value = "";
   input.style.height = "";
   updateSendButtonAvailability();
@@ -4907,10 +4962,15 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
   if (messageId) div.dataset.messageId = messageId;
   if (role === "user") div.__liveItems = Array.isArray(items) ? items.slice() : [];
 
-  // Images jointes via « + » : miniature au-dessus de la bulle utilisateur.
+  // Images jointes via « + » : miniature au-dessus de la bulle utilisateur,
+  // dans la même colonne qu'elle (la pastille reste dans sa colonne à part).
+  var userImagesWrap = null;
   if (role === "user" && Array.isArray(items)) {
     var imageItems = items.filter(function (it) {
       if (!it || !isImageAttachment(it)) return false;
+      // Sans URL affichable (data: ou http), pas d'<img> cassee : un chip texte.
+      var url = String(it.url || "");
+      if (url.indexOf("data:") !== 0 && url.indexOf("http") !== 0) return false;
       var sp = String(it.source_path || "");
       if (sp && sp.indexOf("data:") !== 0 && sp.indexOf("http") !== 0) return false;
       return true;
@@ -4921,7 +4981,7 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
       imgWrap.innerHTML = imageItems.map(function (a) {
         return '<img class="chat-user-image" src="' + esc(a.url || "") + '" alt="' + esc(a.file || a.filename || "image") + '" />';
       }).join("");
-      div.appendChild(imgWrap);
+      userImagesWrap = imgWrap;
     }
   }
 
@@ -4930,9 +4990,17 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
 
   const body = document.createElement("div");
   body.className = "chat-bubble-body";
-  body.innerHTML = renderChatMarkdown(text, role);
-  if (role === "user") {
-    body.innerHTML = colorizeUserMentions(body.innerHTML);
+  const pastedBlock = role === "user" && String(text || "").indexOf("\n") >= 0;
+  if (pastedBlock) {
+    // Bloc collé (console, logs, code) : texte brut préservé, sans Markdown -
+    // les tildes et tirets du terminal ne doivent pas devenir barré/listes.
+    body.classList.add("chat-bubble-body--plain");
+    body.innerHTML = colorizeUserMentions(esc(text || ""));
+  } else {
+    body.innerHTML = renderChatMarkdown(text, role);
+    if (role === "user") {
+      body.innerHTML = colorizeUserMentions(body.innerHTML);
+    }
   }
   bubble.appendChild(body);
 
@@ -5014,6 +5082,7 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
     });
     const col = document.createElement("div");
     col.className = "chat-col chat-col--user";
+    if (userImagesWrap) col.appendChild(userImagesWrap);
     col.appendChild(bubble);
     col.appendChild(timeEl);
     const row = document.createElement("div");
