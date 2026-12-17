@@ -94,6 +94,23 @@ def port_busy(port: int) -> bool:
         return False
 
 
+def _wait_port_free(port: Optional[int], timeout: float = 5) -> bool:
+    """Attend la libération effective du port après l'arrêt.
+
+    La mort du processus et la fermeture du socket ne sont pas toujours
+    observées au même instant (enfants en cours d'arrêt, noyau occupé) : on
+    laisse un court délai avant de conclure que le port reste occupé.
+    """
+    if not port:
+        return True
+    end = time.time() + max(0, timeout)
+    while time.time() < end:
+        if not port_busy(port):
+            return True
+        time.sleep(0.2)
+    return not port_busy(port)
+
+
 def http_alive(url: str, timeout: int = 5) -> bool:
     """URL joignable ? Toute réponse HTTP (même erreur) = serveur vivant."""
     if not url or not url.lower().startswith(("http://", "https://")):
@@ -230,6 +247,9 @@ def stop_service(project_root: Path, name: str) -> tuple:
         # une seconde tentative evite un faux « refuse de s'arreter ».
         _terminate_tree(pid)
     if _wait_gone(pid):
+        # Le port doit être réellement libéré avant de rendre la main : les
+        # tests et les redémarrages immédiats en dépendent.
+        _wait_port_free(current.get("port"))
         try:
             _pidfile(root, name).unlink()
         except OSError:

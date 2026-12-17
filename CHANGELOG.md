@@ -1,3 +1,7 @@
+## Unreleased
+
+- Services : `stop_service` attend la libération effective du port avant de rendre la main et le test de cycle complet tolère le délai de fermeture du noyau - corrige l'échec intermittent `port_busy` sous Ubuntu en CI, alors que le processus était bien arrêté.
+
 ## 0.19.1 - 2026-12-16
 
 - CI : correction des deux échecs du workflow `tests` - sous Linux, un processus zombie n'est plus considéré vivant par `services.py` (le parent ne l'a pas encore reaped), ce qui faisait échouer `TestServices.test_cycle_complet` ; sous Windows, `log()` du watcher n'échoue plus sur un caractère non encodable (console cp1252, ex. `?`) en le remplaçant proprement.

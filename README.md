@@ -209,7 +209,7 @@ Pour ajouter un agent : créer `core/agents/<nom>/{agent.yaml,instructions.md,co
 
 ## Versionnement
 
-Le noyau est versionné séparément des projets (voir `CHANGELOG.md`, tags `v0.x.y`). Après modification des agents ou templates, déployer la nouvelle copie projet par projet (`Sayrhazi .` met à jour agents et watcher sans écraser la config).
+Le noyau est versionné séparément des projets (voir `CHANGELOG.md`, tags `v0.x.y`). Pendant le développement, les modifications s'accumulent sous `## Unreleased` sans changer la version ; la version n'est incrémentée qu'au moment de publier (`## Unreleased` renommé en `## X.Y.Z - AAAA-MM-JJ`, puis `python engine/bump_version.py`). Après modification des agents ou templates, déployer la nouvelle copie projet par projet (`Sayrhazi .` met à jour agents et watcher sans écraser la config).
 
 ## Intégration continue
 

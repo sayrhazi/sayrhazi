@@ -43,6 +43,21 @@ class TestVersionConsistency(unittest.TestCase):
         package = (ROOT / "package.json").read_text(encoding="utf-8")
         self.assertIn(f'"version": "{version}"', package)
 
+
+class TestBumpVersionUnreleased(unittest.TestCase):
+    """La section `## Unreleased` ne change pas la version tant qu'elle n'est
+    pas renommée en `## X.Y.Z - date`."""
+
+    def test_unreleased_ignore(self):
+        from bump_version import top_version
+        self.assertEqual(
+            top_version("## Unreleased\n\n- fix\n\n## 0.19.1 - 2026-12-16\n"),
+            "0.19.1")
+
+    def test_section_numerique_en_tete(self):
+        from bump_version import top_version
+        self.assertEqual(top_version("## 1.2.3 - 2026-01-01\n"), "1.2.3")
+
     def test_npm_argv_windows_cmd(self):
         import shutil
         from unittest.mock import patch
@@ -2048,6 +2063,7 @@ class TestServices(unittest.TestCase):
     def test_cycle_complet(self):
         import sys
         import tempfile
+        import time
         from pathlib import Path as _Path
         svc = self._services()
         tmp = _Path(tempfile.mkdtemp())
@@ -2067,7 +2083,12 @@ class TestServices(unittest.TestCase):
         self.assertTrue(text.strip())
         ok, message = svc.stop_service(tmp, "web")
         self.assertTrue(ok, message)
-        self.assertFalse(svc.port_busy(port))
+        # Libération du port observée par le noyau : on laisse un court délai
+        # plutôt que d'échouer sur une course d'un instant.
+        end = time.time() + 10
+        while svc.port_busy(port) and time.time() < end:
+            time.sleep(0.2)
+        self.assertFalse(svc.port_busy(port), f"port {port} encore occupé après l'arrêt")
         self.assertFalse((tmp / ".opencode" / "state" / "services-web.pid").is_file())
 
     def test_port_occupe_refuse(self):

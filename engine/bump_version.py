@@ -2,6 +2,8 @@
 """Bump version Sayrhazi - aligne tous les porteurs de version (stdlib uniquement).
 
 Source de vérité d'entrée : la section en tête de CHANGELOG.md (`## X.Y.Z`).
+Une section `## Unreleased` en tête est ignorée : la version reste celle de la
+dernière release tant que la section n'est pas renommée en `## X.Y.Z - date`.
 Cibles : VERSION, pyproject.toml, package.json, package-lock.json,
 template sayrhazi.yaml, bannière README.md.
 
