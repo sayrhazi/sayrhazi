@@ -74,6 +74,14 @@ def pid_alive(pid: int) -> bool:
         return True
     except OSError:
         return False
+    # POSIX : un processus zombie répond encore à kill(0) tant que son parent
+    # ne l'a pas reaped - il n'est pourtant plus vivant.
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        if stat.rsplit(")", 1)[-1].strip().startswith("Z"):
+            return False
+    except OSError:
+        pass
     return True
 
 

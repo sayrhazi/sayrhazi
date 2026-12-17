@@ -28,8 +28,13 @@ body {
   overflow: hidden;
 }
 
-pre, .report-content pre, .logs pre, .ansi {
+pre, .chat-code-block, .report-content pre, .logs pre, .ansi {
   font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+.chat-code-block {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 a {
@@ -471,7 +476,7 @@ td.etat {
 /* Coloration inline Markdown (Write .md - texte ligne par ligne, pas de preview) */
 .md-title { color: #60a5fa; font-weight: bold; }
 .md-title--h1 { text-decoration: underline; }
-.md-bold { color: #f472b6; font-weight: bold; }
+.md-bold { color: #fbbf24; font-weight: bold; }
 .md-italic { color: #a5f3fc; font-style: italic; }
 .md-code { color: #34d399; background: rgba(52, 211, 153, 0.15); padding: 0 0.2rem; border-radius: 0.2rem; }
 .md-bullet { color: #fbbf24; }
@@ -2771,7 +2776,8 @@ td.etat {
 }
 
 /* Blocs de code */
-.reasoning-body pre {
+.reasoning-body pre,
+.reasoning-body .chat-code-block {
   margin: 0.6rem 0;
   padding: 0.75rem;
   border-radius: 0.35rem;
@@ -2783,7 +2789,7 @@ td.etat {
   line-height: 1.5;
 }
 
-.reasoning-body code {
+.reasoning-body :not(pre) > code {
   padding: 0.1rem 0.3rem;
   border-radius: 0.2rem;
   background: rgba(255, 255, 255, 0.233);
@@ -2896,7 +2902,8 @@ td.etat {
 }
 
 /* Blocs de code */
-.chat-message.agent .chat-bubble pre {
+.chat-message.agent .chat-bubble pre,
+.chat-message.agent .chat-bubble .chat-code-block {
   margin: 0.6rem 0;
   padding: 0.75rem;
   border: none;
@@ -2909,15 +2916,28 @@ td.etat {
   line-height: 1.5;
 }
 
-/* Code inline */
-.chat-message.agent .chat-bubble code {
+/* Code inline (jamais le <code> d'un bloc <pre>) - vert comme la TUI */
+.chat-message.agent .chat-bubble :not(pre) > code {
   padding: 0.1rem 0.3rem;
   border: none;
   border-radius: 0.2rem;
   background: rgba(255, 255, 255, 0.233);
+  color: #34d399;
   font-size: 0.88em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Markdown inline comme la TUI OpenCode : gras jaune, code vert. */
+.chat-bubble strong,
+.reasoning-body strong {
+  color: #fbbf24;
+}
+
+.chat-message.user .chat-bubble :not(pre) > code,
+.reasoning-body :not(pre) > code,
+.md-code-inline {
+  color: #34d399;
 }
 
 /* Tableaux Markdown - bordures comme la TUI OpenCode */

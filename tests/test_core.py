@@ -3045,6 +3045,13 @@ class _StubOpenCodeHandler(BaseHTTPRequestHandler):
         if self.path.split("?")[0].endswith("/model"):
             self._send(204)
             return
+        path = self.path.split("?")[0]
+        if "/permission/" in path and path.endswith("/reply"):
+            self._send(200, True)
+            return
+        if "/question/" in path and (path.endswith("/reply") or path.endswith("/reject")):
+            self._send(200, True)
+            return
         self._send(404, {"error": "inconnu"})
 
     def do_DELETE(self):
@@ -3090,6 +3097,7 @@ class TestChatSessionApi(unittest.TestCase):
         patterns = [
             r"^class OpenCodeServer:.*?(?=\n^class |\n^def |\Z)",
             r"^def _is_default_session_title\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def _opencode_instance_base\(.*?(?=\n^def |\n^class |\Z)",
         ]
         for pattern in patterns:
             match = _re.search(pattern, source, _re.S | _re.M)
@@ -3114,6 +3122,25 @@ class TestChatSessionApi(unittest.TestCase):
     def setUp(self):
         _StubOpenCodeHandler.calls = []
         self.server = self.ns["OpenCodeServer"](Path("C:/tmp/projet"), self.port)
+
+    def test_instance_opencode_avec_repertoire(self):
+        """Les routes providers sont routées par workspace : directory requis."""
+        class FakeServer:
+            base = "http://127.0.0.1:1234"
+            root = Path("C:/tmp/projet")
+        self.ns["opencode_server"] = FakeServer()
+        try:
+            base, directory = self.ns["_opencode_instance_base"]()
+        finally:
+            self.ns.pop("opencode_server", None)
+        self.assertEqual(base, "http://127.0.0.1:1234")
+        self.assertEqual(directory, "?directory=C%3A/tmp/projet")
+
+    def test_instance_opencode_sans_racine(self):
+        """Sans instance connue : base par défaut, aucun filtre directory."""
+        base, directory = self.ns["_opencode_instance_base"]()
+        self.assertEqual(base, "http://127.0.0.1:4096")
+        self.assertEqual(directory, "")
 
     def test_creation_sans_titre_pour_le_renommage_natif(self):
         """La session est creee par OpenCode, sans titre : l'agent natif
@@ -3204,6 +3231,40 @@ class TestChatSessionApi(unittest.TestCase):
         call = _StubOpenCodeHandler.calls[-1]
         self.assertEqual(call["method"], "GET")
         self.assertTrue(call["path"].startswith("/session/status?directory="))
+
+    def test_reponse_permission_avec_repertoire(self):
+        """La réponse à une permission route vers la bonne instance."""
+        sc, result = self.server.respond_permission("per_abc", "once", "", "C:/tmp/projet")
+        self.assertEqual(sc, 200)
+        self.assertTrue(result)
+        call = _StubOpenCodeHandler.calls[-1]
+        self.assertEqual(call["method"], "POST")
+        self.assertTrue(call["path"].startswith("/permission/per_abc/reply?directory="))
+        self.assertEqual(call["body"], {"reply": "once"})
+
+    def test_rejet_permission_avec_message(self):
+        """Un rejet de permission transmet le message de correction."""
+        sc, _ = self.server.respond_permission("per_abc", "reject", "pas ce fichier", "C:/tmp/projet")
+        self.assertEqual(sc, 200)
+        call = _StubOpenCodeHandler.calls[-1]
+        self.assertEqual(call["body"], {"reply": "reject", "message": "pas ce fichier"})
+
+    def test_reponse_question_avec_repertoire(self):
+        """Les réponses aux questions gardent le format natif answers[][]."""
+        sc, _ = self.server.respond_question("que_abc", [["Oui"], []], "C:/tmp/projet")
+        self.assertEqual(sc, 200)
+        call = _StubOpenCodeHandler.calls[-1]
+        self.assertEqual(call["method"], "POST")
+        self.assertTrue(call["path"].startswith("/question/que_abc/reply?directory="))
+        self.assertEqual(call["body"], {"answers": [["Oui"], []]})
+
+    def test_rejet_question_avec_repertoire(self):
+        """Le rejet d'une question route aussi vers l'instance du projet."""
+        sc, _ = self.server.reject_question("que_abc", "C:/tmp/projet")
+        self.assertEqual(sc, 200)
+        call = _StubOpenCodeHandler.calls[-1]
+        self.assertEqual(call["method"], "POST")
+        self.assertTrue(call["path"].startswith("/question/que_abc/reject?directory="))
 
     def test_piece_jointe_texte_envoyee_en_text_part(self):
         """Un fichier texte joint ne part jamais en file part.

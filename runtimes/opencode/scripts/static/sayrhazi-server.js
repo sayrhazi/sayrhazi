@@ -1031,6 +1031,87 @@ function hideAgentErrorBanner() {
   renderAgentErrorBanner();
 }
 
+// Une question resolue (repondue, refusee ou session interrompue) ne doit
+// jamais laisser un indicateur « en cours » : la partie d'outil question
+// passe en etat terminal, comme OpenCode la stocke quand elle est traitee.
+function settleQuestionItems(sessionId) {
+  // remoteMessages ne contient que la discussion ouverte : ne rien toucher
+  // pour l'événement d'une autre session.
+  if (sessionId && currentSessionId && sessionId !== currentSessionId) return;
+  Object.keys(remoteMessages || {}).forEach((mid) => {
+    const msg = remoteMessages[mid];
+    if (!msg) return;
+    (msg.items || []).forEach((it) => {
+      if (!it || it.kind !== "tool") return;
+      if (String(it.tool || "").toLowerCase() !== "question") return;
+      const state = String(it.state || "").toLowerCase();
+      if (state === "completed" || state === "error") return;
+      it.state = "completed";
+      if (typeof renderStreamItemInPlace === "function") renderStreamItemInPlace(msg, it);
+    });
+  });
+}
+
+// Identifiant de session d'une permission en attente (formes v1 et v2).
+function pendingPermissionSessionId() {
+  var req = pendingPermission && pendingPermission.request;
+  return String((req && req.sessionID) || "");
+}
+
+// Interruption volontaire (abort TUI ou bouton stop) : jamais de bandeau
+// d'erreur pour elle.
+function errorIsAbort(err) {
+  var name = String((err && err.name) || "");
+  var msg = String((err && (err.message || err.error)) || "");
+  return /MessageAbortedError/i.test(name) || /abort/i.test(msg);
+}
+
+// Forme commune des erreurs de session : {name, data:{...}} (evenement SSE)
+// ou {name, statusCode, message, ...} (deja normalise par le flux chat).
+function normalizeSessionError(err) {
+  err = err || {};
+  var data = err.data && typeof err.data === "object" ? err.data : {};
+  return {
+    name: String(err.name || "UnknownError"),
+    statusCode: data.statusCode != null ? data.statusCode : err.statusCode,
+    message: String(data.message || err.message || ""),
+    isRetryable: !!(data.isRetryable != null ? data.isRetryable : err.isRetryable),
+    responseBody: String(data.responseBody || err.responseBody || ""),
+  };
+}
+
+// Ferme les demandes en attente rattachées à la session (ou toutes si vide).
+function clearPendingRequests(sessionId) {
+  var pendingPermSid = pendingPermissionSessionId();
+  if (pendingPermission && (!sessionId || (pendingPermSid
+      ? pendingPermSid === sessionId
+      : sessionId === currentSessionId))) {
+    hidePermissionModal();
+  }
+  var pendingQuesSid = pendingQuestion ? String(pendingQuestion.sessionID || "") : "";
+  if (pendingQuestion && (!sessionId || (pendingQuesSid
+      ? pendingQuesSid === sessionId
+      : sessionId === currentSessionId))) {
+    pendingQuestion = null;
+    renderQuestionBanner();
+  }
+}
+
+// Fin de tour (idle, abort, erreur définitive) : même état que la TUI OpenCode.
+// `error` non nul s'affiche dans le bandeau rouge, sauf interruption volontaire.
+function finishSessionTurn(sessionId, error) {
+  markSessionIdle(sessionId);
+  settleQuestionItems(sessionId);
+  clearPendingRequests(sessionId);
+  if (!sessionId || sessionId !== currentSessionId) return;
+  stopAgentReplyWatch();
+  disconnectSessionStream();
+  hideCompactionBadge();
+  if (!error) return;
+  if (errorIsAbort(error)) hideAgentErrorBanner();
+  else showAgentFinalBanner(error);
+}
+
 // Reprise silencieuse : dès le premier token réel, on masque le bandeau.
 function maybeShowResumedBanner() {
   if (!agentErrorState || agentErrorState.mode !== "retry") return;
@@ -1665,19 +1746,8 @@ function handleSessionStreamEvent(ev) {
   }
 
   if (ev.kind === "idle" || ev.kind === "done") {
-    // Retirer la session courante de l'ensemble des sessions en cours.
-    if (currentSessionId) {
-      delete runningSessions[currentSessionId];
-      sessionIdleAt[currentSessionId] = Date.now();
-      workingSessions.delete(currentSessionId);
-      sessionStreaming[currentSessionId] = false;
-    }
-    disconnectSessionStream();
-    stopAgentReplyWatch();
-    hideAgentWorkingIndicator();
-    hideCompactionBadge();
-    sessionStreaming[currentSessionId] = false;
-    setSendButtonState("send");
+    // Fin de tour : même nettoyage que la TUI (indicateur, stop, demandes).
+    finishSessionTurn(currentSessionId);
     if (currentSessionId) {
       // Rafraîchir l'indicateur d'usage après la fin de la réponse.
       refreshUsageRing(currentSessionId);
@@ -1692,23 +1762,16 @@ function handleSessionStreamEvent(ev) {
   }
 
   if (ev.kind === "error") {
-    var msgStr = String(ev.message || "");
+    var err = normalizeSessionError(ev);
     // Interruption volontaire de l'utilisateur : silencieuse, pas de system message.
-    if (/MessageAbortedError|aborted/i.test(msgStr) || /MessageAbortedError/i.test(String(ev.name || ""))) {
+    if (errorIsAbort(err)) {
       try { sessionStorage.setItem("sayrhazi.abortedAt." + currentSessionId, String(Date.now())); } catch (e) { /* ignore */ }
-      disconnectSessionStream();
-      stopAgentReplyWatch();
-      hideAgentWorkingIndicator();
+      finishSessionTurn(currentSessionId);
       hideAgentErrorBanner();
-      hideCompactionBadge();
-      setSendButtonState("send");
       if (currentSessionId) loadSessionMessages(currentSessionId);
       return;
     }
-    disconnectSessionStream();
-    stopAgentReplyWatch();
-    hideCompactionBadge();
-    showAgentFinalBanner(ev);
+    finishSessionTurn(currentSessionId, err);
   }
 }
 
@@ -2111,8 +2174,14 @@ function getRevertPreview(sid, messageId) {
 }
 
 
+// Heure 24 h (HH:MM), jamais AM/PM - comme la TUI OpenCode.
+function formatClock(date) {
+  var d = date instanceof Date ? date : new Date();
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+
 function nowTime() {
-  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return formatClock(new Date());
 }
 
 // Normalise un chemin de fichier : sépareurs homogènes, préfixe du dossier
@@ -2668,6 +2737,18 @@ function connectSessionEvents() {
   if (sessionEventSource !== null) return;
   try {
     sessionEventSource = new EventSource("/api/chat/session/event");
+    // Reconnexion (serveur redémarré, réseau, onglet réveillé) : le flux ne
+    // rejoue pas les événements manqués. On relit donc l'état réel de la
+    // session - statut d'exécution et demandes en attente - pour aligner
+    // l'interface sur la TUI OpenCode.
+    sessionEventSource.onopen = function () {
+      if (!currentSessionId) return;
+      // Des événements ont pu être manqués pendant la coupure : le statut
+      // relu est autoritaire, on ne garde pas le marqueur idle local.
+      delete sessionIdleAt[currentSessionId];
+      refreshRunningSessions();
+      refreshPendingQuiet();
+    };
     sessionEventSource.onmessage = function (e) {
       let data;
       try {
@@ -2706,11 +2787,11 @@ function disconnectSessionEvents() {
 
 // Lit le statut d'exécution des sessions du projet (après rechargement ou
 // changement d'agent) : l'indicateur « en cours » ne dépend plus du seul flux
-// SSE de la discussion ouverte.
+// SSE de la discussion ouverte. Retourne true si le statut serveur est frais.
 async function refreshRunningSessions() {
   try {
     const resp = await fetch("/api/chat/session-status");
-    if (!resp.ok) return;
+    if (!resp.ok) return false;
     const data = await resp.json().catch(function () { return {}; });
     const statuses = (data && data.statuses) || {};
     runningSessions = {};
@@ -2722,9 +2803,15 @@ async function refreshRunningSessions() {
     });
     if (currentSessionId && selectedChatAgent) rememberSessionAgent(currentSessionId, selectedChatAgent);
     (chatSessions || []).forEach((s) => { if (s && s.session) rememberSessionAgent(s.session, selectedChatAgent); });
+    // Session ouverte au repos : une question restée « en cours » dans les
+    // données stockées (tour interrompu) ne doit pas garder son spinner.
+    if (currentSessionId && !runningSessions[currentSessionId]) settleQuestionItems(currentSessionId);
     applyRunningStateToCurrent();
     syncSidebarManualRunning();
-  } catch (err) { /* silencieux : l'état connu reste affiché */ }
+    return true;
+  } catch (err) {
+    return false; // silencieux : l'état connu reste affiché
+  }
 }
 
 // Fin de tour : efface tous les marqueurs locaux pour que l'indicateur et le
@@ -2771,8 +2858,11 @@ function handleSessionEvent(data) {
   const props = data.properties || {};
   const info = props.info || {};
   const sessionId = props.sessionID || info.id || "";
+  // Les services v2 publient les mêmes demandes avec un suffixe .v2 :
+  // l'interface les traite exactement comme les événements v1.
+  const type = String(data.type).replace(/^(permission|question)\.v2\./, "$1.");
 
-  if (data.type === "session.updated") {
+  if (type === "session.updated") {
     // OpenCode renomme la discussion après le premier message (agent natif
     // `title`) : le nouveau titre arrive dans l'événement.
     if (sessionId && info.title && !isDefaultSessionTitle(info.title)) {
@@ -2798,22 +2888,30 @@ function handleSessionEvent(data) {
     return;
   }
 
-  if (data.type === "session.deleted") {
-    if (sessionId) removeChatSession(sessionId);
+  if (type === "session.deleted") {
+    if (sessionId) {
+      clearPendingRequests(sessionId);
+      removeChatSession(sessionId);
+    }
     return;
   }
 
-  if (data.type === "session.status") {
+  if (type === "session.status") {
     // Statut d'exécution global : alimente l'indicateur quel que soit l'agent
     // affiché, y compris pour un run lancé depuis un autre onglet ou la TUI.
     const status = props.status || {};
-    const type = String(status.type || "");
+    const statusType = String(status.type || "");
     if (sessionId) {
-      if (!type || type === "idle") {
-        markSessionIdle(sessionId);
+      if (!statusType || statusType === "idle") {
+        finishSessionTurn(sessionId);
       } else {
-        runningSessions[sessionId] = type;
+        runningSessions[sessionId] = statusType;
         delete sessionIdleAt[sessionId]; // nouveau run : il peut être réaffiché
+        if (statusType === "retry") {
+          if (sessionId === currentSessionId) {
+            showAgentRetryBanner({ attempt: status.attempt, message: status.message, next: status.next });
+          }
+        }
         if (sessionId === currentSessionId) rememberSessionAgent(sessionId, selectedChatAgent);
         if (sessionId === currentSessionId) applyRunningStateToCurrent();
         syncSidebarManualRunning();
@@ -2822,13 +2920,41 @@ function handleSessionEvent(data) {
     return;
   }
 
-  if (data.type === "session.idle") {
+  if (type === "session.idle") {
     // OpenCode signale la fin de tour : l'agent a fini de répondre.
-    markSessionIdle(sessionId);
+    finishSessionTurn(sessionId);
     return;
   }
 
-  if (data.type === "session.created") {
+  if (type === "session.error") {
+    // Erreur d'un tour (abort TUI, erreur fournisseur, défaut d'outil) :
+    // l'indicateur et les demandes en attente doivent retomber comme en TUI.
+    const err = normalizeSessionError(props.error);
+    const sid = sessionId || currentSessionId;
+    if (errorIsAbort(err)) finishSessionTurn(sid);
+    else finishSessionTurn(sid, err);
+    return;
+  }
+
+  if (type === "message.updated") {
+    // Filet de sécurité quand session.error ou session.idle n'arrive pas :
+    // un message assistant terminé porte completed et/ou error.
+    const role = String(info.role || "");
+    if (role === "assistant" || role === "agent") {
+      const completed = (info.time || {}).completed;
+      if (info.error) {
+        const err = normalizeSessionError(info.error);
+        const sid = sessionId || currentSessionId;
+        if (errorIsAbort(err)) finishSessionTurn(sid);
+        else finishSessionTurn(sid, err);
+      } else if (completed) {
+        settleQuestionItems(sessionId);
+      }
+    }
+    return;
+  }
+
+  if (type === "session.created") {
     // Une session peut être créée ailleurs (TUI OpenCode) : on recharge la
     // liste pour rester à jour sans dupliquer les discussions. Seules les
     // sessions du projet courant concernent cette barre latérale.
@@ -2837,15 +2963,15 @@ function handleSessionEvent(data) {
     }
   }
 
-  if (data.type === "permission.asked") {
+  if (type === "permission.asked") {
     // La session courante doit accepter/refuser la permission de l'agent.
     if (sessionId && sessionId === currentSessionId) {
-      openPermissionModal(props);
+      openPermissionModal(normalizePermissionRequest(props));
     }
     return;
   }
 
-  if (data.type === "question.asked") {
+  if (type === "question.asked") {
     // L'agent attend une ou plusieurs réponses de l'utilisateur.
     if (sessionId && sessionId === currentSessionId) {
       openQuestionBanner(props);
@@ -2853,16 +2979,36 @@ function handleSessionEvent(data) {
     return;
   }
 
-  if (data.type === "permission.replied" || data.type === "question.replied" || data.type === "question.rejected") {
+  if (type === "permission.replied") {
     const rid = props && (props.requestID || props.id);
     if (rid && pendingPermission && pendingPermission.request && pendingPermission.request.id === rid) {
-      // La réponse est validée : la modal se ferme.
+      resolvedPermissionIds.add(String(rid));
       hidePermissionModal();
     }
+    // OpenCode a pu résoudre d'autres demandes (reject global, always) :
+    // la liste serveur fait foi.
+    refreshPendingQuiet();
+    return;
+  }
+
+  if (type === "question.replied") {
+    const rid = props && (props.requestID || props.id);
     if (rid && pendingQuestion && pendingQuestion.requestID === rid) {
+      resolvedQuestionIds.add(String(rid));
       pendingQuestion = null;
       renderQuestionBanner();
     }
+    settleQuestionItems(sessionId || currentSessionId);
+    refreshPendingQuiet();
+    return;
+  }
+
+  if (type === "question.rejected") {
+    const rid = props && (props.requestID || props.id);
+    if (rid) resolvedQuestionIds.add(String(rid));
+    // OpenCode termine le tour quand une question est refusée (l'outil
+    // question échoue) : la session repasse idle, comme dans la TUI.
+    finishSessionTurn(sessionId || currentSessionId);
     return;
   }
 }
@@ -2887,6 +3033,26 @@ var pendingQuestion = null;
 // Demandes deja repondues/annulees : empeche une reponse en retard du serveur
 // (ou une reponse SSE perdue) de rouvrir le meme bandeau en double.
 var resolvedQuestionIds = new Set();
+var resolvedPermissionIds = new Set();
+
+// Permission v2 (action/resources/save/source) ramenee sur la forme v1
+// (permission/patterns/always/tool) : meme affichage que la TUI.
+function normalizePermissionRequest(req) {
+  req = req || {};
+  if (!req.permission && req.action) {
+    var src = req.source || {};
+    return {
+      id: req.id,
+      sessionID: req.sessionID,
+      permission: String(req.action),
+      patterns: Array.isArray(req.resources) ? req.resources : [],
+      metadata: req.metadata || {},
+      always: Array.isArray(req.save) ? req.save : [],
+      tool: src.type === "tool" ? { messageID: src.messageID, callID: src.callID } : undefined,
+    };
+  }
+  return req;
+}
 
 function permissionKind(req) {
   var meta = (req && req.metadata) || {};
@@ -2927,7 +3093,9 @@ function permissionChoiceBodyAndFooter(request) {
 function openPermissionModal(request) {
   if (!request || !request.id) return;
   if (pendingPermission && pendingPermission.request && pendingPermission.request.id === request.id) return;
-  pendingPermission = null;
+  // Une seule demande affichée à la fois, comme la TUI : les suivantes
+  // reviennent par refreshPendingQuiet après résolution de celle-ci.
+  if (pendingPermission) return;
   var choice = permissionChoiceBodyAndFooter(request);
   pendingPermission = { request: request };
   sayrhaziModal({
@@ -3010,15 +3178,28 @@ function respondPermission(reply, message) {
   if (!pendingPermission || !currentSessionId) return;
   var rid = pendingPermission.request && pendingPermission.request.id;
   if (!rid) return;
-  fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/permission/" + encodeURIComponent(rid) + "/reply", {
+  var sid = currentSessionId;
+  fetch("/api/chat/session/" + encodeURIComponent(sid) + "/permission/" + encodeURIComponent(rid) + "/reply", {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({ reply: reply, message: message || undefined })
-  }).then(function () {
+  }).then(function (resp) {
+    return resp.json().catch(function () { return {}; });
+  }).then(function (data) {
+    // Ne marque « résolue » que si le serveur a bien traité la réponse :
+    // sinon refreshPendingQuiet rouvrira la demande encore en attente.
+    if (data && data.ok) resolvedPermissionIds.add(String(rid));
     hidePermissionModal();
+    // Un rejet résout toutes les permissions de la session et « always »
+    // peut en résoudre d'autres : la liste serveur fait foi.
+    refreshPendingQuiet();
     // Recharger l'info de la session (fire des throws si absent — silencieux)
-    fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/info").catch(function () {});
-  }).catch(function (err) { console.error("[permission] erreur", err); hidePermissionModal(); });
+    fetch("/api/chat/session/" + encodeURIComponent(sid) + "/info").catch(function () {});
+  }).catch(function (err) {
+    console.error("[permission] erreur", err);
+    hidePermissionModal();
+    refreshPendingQuiet();
+  });
 }
 
 
@@ -3030,18 +3211,37 @@ async function refreshPendingQuiet() {
     var resp = await fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/pending");
     var data = await resp.json().catch(function () { return {}; });
     if (!data || !data.ok) return;
-    var perms = Array.isArray(data.permission) ? data.permission : [];
+    var perms = (Array.isArray(data.permission) ? data.permission : [])
+      .map(normalizePermissionRequest);
     var ques = Array.isArray(data.question) ? data.question : [];
-    if (perms.length && !pendingPermission) openPermissionModal(perms[0]);
-    if (ques.length) {
-      // Ne rouvre jamais une demande deja traitee (reponse serveur en retard).
-      if (!pendingQuestion && !resolvedQuestionIds.has(questionRequestId(ques[0]))) {
-        openQuestionBanner(ques[0]);
+    // Permission : la liste serveur est la source de vérité. Une modal
+    // périmée (répondue/annulée dans la TUI) se ferme, la suivante s'ouvre.
+    if (perms.length) {
+      var pendingPermId = pendingPermission && pendingPermission.request && pendingPermission.request.id;
+      var permStillPending = perms.some(function (p) { return p && p.id === pendingPermId; });
+      if (!permStillPending) {
+        if (pendingPermission) hidePermissionModal();
+        var nextPerm = perms.filter(function (p) {
+          return p && !resolvedPermissionIds.has(String(p.id));
+        })[0];
+        if (nextPerm) openPermissionModal(nextPerm);
       }
-    } else if (pendingQuestion && !pendingQuestion.sessionID) {
-      pendingQuestion = null;
-      renderQuestionBanner();
-    } else if (pendingQuestion && pendingQuestion.sessionID === currentSessionId) {
+    } else if (pendingPermission) {
+      hidePermissionModal();
+    }
+    // Question : même logique, avec un bandeau unique.
+    if (ques.length) {
+      var pendingQid = pendingQuestion && pendingQuestion.requestID;
+      var quesStillPending = ques.some(function (q) { return questionRequestId(q) === pendingQid; });
+      if (!quesStillPending) {
+        pendingQuestion = null;
+        var nextQ = ques.filter(function (q) {
+          return !resolvedQuestionIds.has(questionRequestId(q));
+        })[0];
+        if (nextQ) openQuestionBanner(nextQ);
+        else renderQuestionBanner();
+      }
+    } else if (pendingQuestion) {
       // Plus rien en attente cote serveur : le bandeau est perime (repondu
       // ailleurs, TUI, ou evenement SSE perdu).
       pendingQuestion = null;
@@ -3088,6 +3288,7 @@ async function loadSessionMessages(sessionId, sessionTitle) {
     cancelChatInputFocus();
     // Les demandes resolues appartenaient a la discussion quittee.
     resolvedQuestionIds.clear();
+    resolvedPermissionIds.clear();
     // Quitter une discussion coupe le suivi des sous-agents ouverts ; il sera
     // reconnecté au retour, quand le bloc Task sera rendu de nouveau.
     if (typeof disconnectAllSubagentStreams === "function") disconnectAllSubagentStreams();
@@ -3104,7 +3305,7 @@ async function loadSessionMessages(sessionId, sessionTitle) {
     refreshComposerModel();
     updateSendButtonAvailability();
     applyRunningStateToCurrent();
-    refreshRunningSessions();
+    await refreshRunningSessions();
   }
   // Rouvrir (ou ouvrir) une discussion : on relit en bas (dernier message).
   chatStickToBottom = true;
@@ -3256,13 +3457,27 @@ async function loadSessionMessages(sessionId, sessionTitle) {
     })();
     // Si le dernier message agent est terminé (completed truthy), l'agent a
     // fini — même si workingSessions le contenait encore (idle manqué pendant
-    // l'absence). On nettoie et on n'affiche pas l'indicateur.
+    // l'absence).
     const agentHasCompleted = !!(latestAgent && latestAgent.completed);
     if (agentHasCompleted) {
       workingSessions.delete(sessionId);
       sessionStreaming[sessionId] = false;
     }
-    const sessionIsWorking = !agentHasCompleted && (sessionStreaming[sessionId] || workingSessions.has(sessionId) || (latestAgent && !latestAgent.completed));
+    // Le statut OpenCode est la source de vérité (comme la TUI) : un dernier
+    // message incomplet ne suffit pas à afficher « en cours ». Après un abort
+    // TUI, le message peut rester sans `completed` alors que la session est
+    // idle - l'indicateur et le stop doivent disparaître.
+    const sessionStatusFresh = await refreshRunningSessions();
+    if (sessionStatusFresh && !runningSessions[sessionId]) {
+      workingSessions.delete(sessionId);
+      sessionStreaming[sessionId] = false;
+    }
+    const sessionIsWorking = !agentHasCompleted && (
+      !!runningSessions[sessionId] ||
+      !!sessionStreaming[sessionId] ||
+      workingSessions.has(sessionId) ||
+      (!sessionStatusFresh && latestAgent && !latestAgent.completed)
+    );
     if (sessionIsWorking) {
       setSendButtonState("stop");
       // Au rechargement : l'agent travaille encore - le bouton stop
@@ -3282,6 +3497,9 @@ async function loadSessionMessages(sessionId, sessionTitle) {
       if (workingSessions.has(sessionId)) {
         workingSessions.delete(sessionId);
       }
+      // Tour terminé/interrompu : les questions stockées « en cours » ne
+      // doivent pas ressusciter un spinner au rechargement.
+      settleQuestionItems(sessionId);
     }
     // Foot Interrompu sur le dernier bloc agent si session aborted
     injectInterruptionFooter(sessionId);
@@ -3352,16 +3570,13 @@ async function startNewSession() {
 
 async function abortAgent() {
   if (!currentSessionId) return;
-  // On coupe localement l'indicateur et le flux SSE tout de suite, sans
-  // attendre l'événement session.error éventuel de l'SSE.
-  disconnectSessionStream();
-  stopAgentReplyWatch();
-  hideAgentWorkingIndicator();
+  var sid = currentSessionId;
+  // On coupe localement l'indicateur, le stop, le flux SSE et les demandes
+  // en attente tout de suite, sans attendre l'événement session.error/idle.
+  finishSessionTurn(sid);
   hideAgentErrorBanner();
-  sessionStreaming[currentSessionId] = false;
-  setSendButtonState("send");
   try {
-    const resp = await fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/abort", {
+    const resp = await fetch("/api/chat/session/" + encodeURIComponent(sid) + "/abort", {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify({})
@@ -3373,9 +3588,9 @@ async function abortAgent() {
       return;
     }
     // Foot ▣ {agent} · {model} · Interrompu affiché au prochain render
-    try { sessionStorage.setItem("sayrhazi.abortedAt." + currentSessionId, String(Date.now())); } catch (e) { /* ignore */ }
+    try { sessionStorage.setItem("sayrhazi.abortedAt." + sid, String(Date.now())); } catch (e) { /* ignore */ }
     // On recharge pour finaliser la vue.
-    loadSessionMessages(currentSessionId);
+    if (sid === currentSessionId) loadSessionMessages(sid);
   } catch (err) {
     console.error("abort refusée:", err);
   }
@@ -3475,7 +3690,7 @@ async function sendChatMessage() {
       mime: a.mime
     };
   });
-  appendChatMessage("user", liveText, new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), false, false, null, false, null, null, null, null, null, null, null, null, null, liveItems);
+  appendChatMessage("user", liveText, nowTime(), false, false, null, false, null, null, null, null, null, null, null, null, null, liveItems);
   // Envoi en cours : le focus programme du chargement de session est annule
   // immediatement, il ne doit plus se declencher apres coup.
   cancelChatInputFocus();
@@ -3517,10 +3732,17 @@ async function sendChatMessage() {
   }
 
   // La fiche a pu changer depuis l'ouverture : relire le modèle avant
-  // d'envoyer pour que le box affiche (et transmette) la valeur à jour.
-  await refreshComposerModel();
+  // d'envoyer pour que le box affiche la valeur à jour. Un choix explicite
+  // du box reste prioritaire : c'est le modèle que l'utilisateur voit.
+  await refreshComposerModel({ keepSelection: true });
 
   try {
+    // Le changement de modèle de session est peut-être encore en vol : on
+    // l'attend pour que la session et le prompt portent le même modèle.
+    if (pendingModelPersist) {
+      try { await pendingModelPersist; } catch (e) { /* déjà journalisé */ }
+      pendingModelPersist = null;
+    }
     var modelForSend = composerModelForSend();
     // Aucun contenu de fichier/dossier n'est inséré dans la bulle : les
     // pièces jointes sont des références ; le contenu reste filtré.
@@ -3569,13 +3791,13 @@ async function sendChatMessage() {
       if (attachCode.indexOf("ATTACH_") === 0) {
         showMentionWarning((data && data.message) || "pièce jointe refusée");
       } else {
-        appendChatMessage("system", "Erreur : " + ((data && (data.message || data.error)) || "inconnue"), new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        appendChatMessage("system", "Erreur : " + ((data && (data.message || data.error)) || "inconnue"), nowTime());
       }
     }
   } catch (err) {
     setSendButtonState("send");
     console.error("Erreur envoi chat:", err);
-    appendChatMessage("system", "Erreur de connexion au serveur.", new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    appendChatMessage("system", "Erreur de connexion au serveur.", nowTime());
   } finally {
     input.disabled = false;
     updateSendButtonAvailability();
@@ -5708,10 +5930,12 @@ function renderComposerModel() {
 // Rafraîchit le modèle affiché pour l'agent et la discussion ouverts.
 // La résolution vient du serveur (même ordre que la TUI). Idempotent ; un
 // résultat arrivé après un changement d'agent/discussion est ignoré.
-async function refreshComposerModel() {
+async function refreshComposerModel(opts) {
   if (!selectedChatAgent) { renderComposerModel(); return; }
   var agentAtCall = selectedChatAgent;
   var sessionAtCall = currentSessionId;
+  // keepSelection : un choix explicite du box reste prioritaire (envoi).
+  var keepSelection = !!(opts && opts.keepSelection);
   try {
     var url = "/api/chat/current-model?agent=" + encodeURIComponent(agentAtCall);
     if (sessionAtCall) url += "&session=" + encodeURIComponent(sessionAtCall);
@@ -5722,7 +5946,7 @@ async function refreshComposerModel() {
       agentFicheModel = data.agentModel || null;
       var ficheKey = modelKey(agentFicheModel);
       // Un choix explicite n'est valable que pour la version de fiche où il a été fait.
-      if (selectedModel && ficheKey && selectedModel.fiche !== ficheKey) {
+      if (!keepSelection && selectedModel && ficheKey && selectedModel.fiche !== ficheKey) {
         selectedModel = null;
         writeModelStash(sessionAtCall, null);
       }
@@ -5746,9 +5970,12 @@ function composerModelForSend() {
 }
 
 // Enregistre le choix dans la session OpenCode (même API que la TUI).
+// La requête est retenue pour que l'envoi suivant attende l'alignement de la
+// session avant de poster le prompt.
+var pendingModelPersist = null;
 function persistSessionModel(sel) {
   if (!currentSessionId || !sel) return;
-  fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/model", {
+  pendingModelPersist = fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/model", {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({ providerID: sel.providerID, modelID: sel.modelID }),
@@ -5876,6 +6103,10 @@ function modelRowHtml(item) {
 }
 
 async function openModelModal() {
+  // La fiche de l'agent doit être à jour AVANT le choix : la sélection est
+  // mémorisée pour cette version de fiche et ne doit pas être invalidée
+  // ensuite par une résolution plus récente.
+  await refreshComposerModel();
   var catalog;
   try {
     var resp = await fetch("/api/chat/providers");
@@ -6310,7 +6541,21 @@ function renderChatMarkdown(text, role) {
     ADD_ATTR: ["class"],
     ADD_TAGS: ["pre", "code", "span"],
   });
+  if (String(role || "") === "agent") html = unwrapInlineCode(html);
   return html;
+}
+
+// Dans les bulles agents, le code inline (`mot`) n'est pas enveloppé dans une
+// balise <code> : on garde le mot en vert via un span, comme la TUI. Les blocs
+// de code (<pre>) ne sont jamais touchés.
+function unwrapInlineCode(html) {
+  var parts = String(html || "").split(/(<pre[\s\S]*?<\/pre>)/gi);
+  for (var i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) continue; // segment <pre>...</pre> : conservé tel quel
+    parts[i] = parts[i].replace(/<code(?:\s[^>]*)?>([\s\S]*?)<\/code>/gi,
+      '<span class="md-code-inline">$1</span>');
+  }
+  return parts.join("");
 }
 
 // Nettoie le balisage OpenCode injecte dans les parts de fichier lues:
@@ -6394,11 +6639,31 @@ function colorizeUserMentions(html) {
   });
 }
 
+// Remplace le couple <pre><code class="language-* hljs"> par un simple
+// conteneur <div class="chat-code-block"> : la TUI n'affiche pas ces wrappers
+// autour du contenu colore, et ils produisaient un double encadrement.
+function unwrapHighlightedCode(block) {
+  if (!block || !block.parentNode) return;
+  var pre = block.parentNode;
+  if (String(pre.tagName || "").toUpperCase() !== "PRE") return;
+  var holder = document.createElement("div");
+  holder.className = "chat-code-block";
+  var kids = block.childNodes
+    ? Array.prototype.slice.call(block.childNodes)
+    : Array.prototype.slice.call(block.children || []);
+  kids.forEach(function (child) { holder.appendChild(child); });
+  if (pre.parentNode) {
+    pre.parentNode.insertBefore(holder, pre);
+    pre.remove();
+  }
+}
+
 function applySyntaxHighlight(container) {
   if (typeof hljs === "undefined") return;
   try {
     container.querySelectorAll("pre code").forEach((block) => {
       hljs.highlightElement(block);
+      unwrapHighlightedCode(block);
     });
   } catch (e) {
     // ignore
@@ -6529,6 +6794,12 @@ function openQuestionBanner(props) {
   if (!requestId) return;
   if (resolvedQuestionIds.has(requestId)) return;
   if (pendingQuestion && pendingQuestion.requestID === requestId) return;
+  // Une seule question affichée à la fois : si une autre est déjà ouverte,
+  // on réconcilie avec la liste serveur au lieu de remplacer le bandeau.
+  if (pendingQuestion) {
+    refreshPendingQuiet();
+    return;
+  }
   var questions = Array.isArray(props.questions) ? props.questions : [];
   pendingQuestion = {
     requestID: requestId,
@@ -6723,10 +6994,14 @@ function submitQuestion() {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({ answers: answers })
-  }).then(function () {
-    resolvedQuestionIds.add(String(rid));
+  }).then(function (resp) {
+    return resp.json().catch(function () { return {}; });
+  }).then(function (data) {
+    if (data && data.ok) resolvedQuestionIds.add(String(rid));
     pendingQuestion = null;
     renderQuestionBanner();
+    settleQuestionItems(sid);
+    refreshPendingQuiet();
   }).catch(function (err) { console.error("[question] submit erreur", err); });
 }
 
@@ -6738,10 +7013,23 @@ function cancelQuestion() {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({})
-  }).finally(function () {
-    resolvedQuestionIds.add(String(rid));
+  }).then(function (resp) {
+    return resp.json().catch(function () { return {}; });
+  }).then(function (data) {
+    if (data && data.ok) resolvedQuestionIds.add(String(rid));
     pendingQuestion = null;
     renderQuestionBanner();
+    settleQuestionItems(sid);
+    // OpenCode termine le tour quand la question est refusée : même état
+    // que la TUI (indicateur et stop retirés). Si le serveur n'a pas traité
+    // le rejet (déjà résolu ailleurs), la liste en attente tranche.
+    if (data && data.ok) finishSessionTurn(sid);
+    else refreshPendingQuiet();
+  }).catch(function (err) {
+    console.error("[question] cancel erreur", err);
+    pendingQuestion = null;
+    renderQuestionBanner();
+    refreshPendingQuiet();
   });
 }
 

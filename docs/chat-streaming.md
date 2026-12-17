@@ -123,6 +123,37 @@ courant est du texte simple. Sayrhazi envoie donc les contenus texte en `text`
 part (seuls image et PDF restent des `file` parts) ; les anciennes sessions qui en
 contiennent doivent être revertées ou remplacées.
 
+## Permissions et questions : cycle de vie
+
+Le comportement natif d'OpenCode 1.19.6 sert de référence à l'interface Sayrhazi.
+
+| Demande | Événements | Résolution |
+|---|---|---|
+| Permission | `permission.asked`, `permission.replied` | `once` résout la demande ; `always` résout aussi les demandes compatibles de la session ; `reject` refuse la demande **et toutes les autres demandes en attente de la session** (avec message de correction optionnel). |
+| Question | `question.asked`, `question.replied`, `question.rejected` | `reply` transmet `answers[][]` et l'agent continue ; `reject` fait échouer l'outil `question`, donc **le tour se termine** et la session repasse idle. |
+
+Les demandes en attente sont consultables par `GET /permission` et
+`GET /question` (filtrées par répertoire) : c'est la source de vérité après une
+reconnexion SSE ou un redémarrage du serveur. Une session interrompue (bouton stop,
+abort TUI) publie `session.status` `idle` puis `session.idle` ; le message assistant
+est finalisé (`time.completed`) et les parties d'outils abandonnées passent en
+`error` avec `metadata.interrupted`.
+
+Côté Sayrhazi :
+
+- `session.idle`, `session.status` idle et `session.error` terminent le tour dans
+  l'interface : indicateur « en cours », bouton stop, modal de permission et
+  bandeau de question sont retirés, et la partie d'outil `question` encore
+  `running` passe en état terminal.
+- Une erreur d'interruption (`MessageAbortedError`) est silencieuse ; une autre
+  erreur affiche le bandeau rouge et rend le bouton Envoyer.
+- Au rechargement, le statut d'exécution d'OpenCode fait foi : un dernier message
+  incomplet ne suffit plus à rallumer l'indicateur après un abort.
+- À la reconnexion du flux SSE (serveur redémarré, onglet réveillé), le statut et
+  les demandes en attente sont relus pour aligner l'interface sur la TUI.
+- Les événements v2 (`permission.v2.*`, `question.v2.*`) sont reconnus comme
+  leurs équivalents v1.
+
 ## Deux architectures possibles
 
 ### A - le front-end consomme les événements natifs

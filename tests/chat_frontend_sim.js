@@ -667,6 +667,27 @@ function resetChatState() {
     sendBody.model, { providerID: "opencode", modelID: "tidepool-alpha-free" });
   currentModelPayload = null;
 
+  // 12d. Choix explicite : il survit à la relance de résolution de l'envoi et
+  // c'est bien lui qui part dans le prompt (comme /models dans la TUI).
+  resetChatState();
+  messagesPayload = { ok: true, messages: [] };
+  infoPayload = null;
+  inputEl.value = "bonjour";
+  currentModelPayload = modelPayload("big-pickle", "seaglass-alpha-free", "session");
+  await ctx.refreshComposerModel();
+  ctx.selectComposerModel({ providerID: "google", modelID: "gemini-2.5-pro", name: "Gemini 2.5 Pro", providerName: "Google" });
+  currentModelPayload = modelPayload("tidepool-alpha-free", "tidepool-alpha-free", "message");
+  await ctx.sendChatMessage();
+  const chosenPosts = fetchLog.filter((f) => f.method === "POST" && f.url.indexOf("prompt_async") >= 0);
+  const chosenBody = chosenPosts.length ? JSON.parse(chosenPosts[chosenPosts.length - 1].body || "{}") : {};
+  check("envoi : le choix explicite du box est transmis",
+    chosenBody.model, { providerID: "google", modelID: "gemini-2.5-pro" });
+  const modelSwitches = fetchLog.filter((f) => f.method === "POST" && f.url.indexOf("/model") >= 0);
+  const lastSwitch = modelSwitches.length ? JSON.parse(modelSwitches[modelSwitches.length - 1].body || "{}") : {};
+  check("envoi : le modèle de session a été aligné avant le prompt",
+    lastSwitch, { providerID: "google", modelID: "gemini-2.5-pro" });
+  currentModelPayload = null;
+
   // 13. Question SSE : le bandeau s'affiche avec onglets + options
   resetChatState();
   messagesPayload = { ok: true, messages: [] };
@@ -1296,6 +1317,144 @@ function resetChatState() {
   check("bloc colle rendu en texte brut", plain.length, 1);
   check("markdown non interprete dans un bloc colle",
     String(plain[0] && plain[0]._html).indexOf("~~b~~") >= 0, true);
+
+  // 25. Question interrompue : la partie d'outil passe en etat terminal.
+  vm.runInContext(`
+    remoteMessages = { m1: { items: [
+      { kind: 'tool', tool: 'question', state: 'running', part_id: 'p1' },
+      { kind: 'tool', tool: 'read', state: 'running', part_id: 'p2' } ] } };
+    var __rendered = [];
+    var __orig = renderStreamItemInPlace;
+    renderStreamItemInPlace = function (msg, item) { __rendered.push(item.part_id + ':' + item.state); };
+    settleQuestionItems('ses_a');
+    renderStreamItemInPlace = __orig;
+  `, ctx);
+  check("question interrompue marquee terminee",
+    vm.runInContext("remoteMessages.m1.items[0].state", ctx), "completed");
+  check("autre outil non touche",
+    vm.runInContext("remoteMessages.m1.items[1].state", ctx), "running");
+
+  // 26. session.error (abort TUI) : indicateur et stop retires, pas de bandeau.
+  resetChatState();
+  vm.runInContext(`
+    runningSessions['ses_a'] = 'busy';
+    workingSessions.add('ses_a');
+    sessionStreaming['ses_a'] = true;
+    showAgentWorkingIndicator('ses_a');
+    setSendButtonState('stop');
+    hideAgentErrorBanner();
+  `, ctx);
+  ctx.handleSessionEvent({
+    type: "session.error",
+    properties: { sessionID: "ses_a",
+      error: { name: "MessageAbortedError", data: { message: "Aborted" } } },
+  });
+  check("session.error abort -> indicateur masque", agentWorkingEl.hidden, true);
+  check("session.error abort -> bouton Envoyer", sendBtnEl.textContent, "↑");
+  check("session.error abort -> session plus en cours",
+    vm.runInContext("runningSessions['ses_a'] || ''", ctx), "");
+  check("session.error abort -> pas de bandeau d'erreur", agentErrorBannerEl.hidden, true);
+
+  // 27. Question refusee : comme la TUI, le tour se termine et le bandeau ferme.
+  resetChatState();
+  vm.runInContext(`
+    runningSessions['ses_a'] = 'busy';
+    workingSessions.add('ses_a');
+    pendingQuestion = { requestID: 'que_x', sessionID: 'ses_a',
+      questions: [], answers: [], customs: [], tab: 0 };
+    renderQuestionBanner();
+    remoteMessages = { m1: { message_id: 'm1', items: [
+      { kind: 'tool', tool: 'question', state: 'running', part_id: 'p1' } ] } };
+  `, ctx);
+  ctx.handleSessionEvent({
+    type: "question.rejected",
+    properties: { sessionID: "ses_a", requestID: "que_x" },
+  });
+  check("question refusee -> bandeau ferme",
+    vm.runInContext("pendingQuestion === null", ctx), true);
+  check("question refusee -> session idle",
+    vm.runInContext("runningSessions['ses_a'] || ''", ctx), "");
+  check("question refusee -> item terminal",
+    vm.runInContext("remoteMessages.m1.items[0].state", ctx), "completed");
+  check("question refusee -> bouton Envoyer", sendBtnEl.textContent, "↑");
+
+  // 28. Rechargement : un message agent incomplet mais session idle (abort TUI)
+  // n'affiche plus l'indicateur ni le stop.
+  resetChatState();
+  messagesPayload = { ok: true, messages: [
+    { role: "user", text: "x", message_id: "u1", seq: 1 },
+    { role: "agent", text: "travail...", message_id: "a1", seq: 2, completed: null,
+      items: [{ kind: "tool", tool: "question", state: "running", part_id: "p1" }] },
+  ] };
+  statusPayload = { ok: true, statuses: {} };
+  infoPayload = null;
+  vm.runInContext(`
+    currentSessionId = 'ses_old';
+    runningSessions = {};
+    workingSessions.clear();
+    sessionStreaming = {};
+    document.getElementById('chat-agent-working').hidden = false;
+  `, ctx);
+  await ctx.loadSessionMessages("ses_a");
+  check("reload session idle -> indicateur masque", agentWorkingEl.hidden, true);
+  check("reload session idle -> bouton Envoyer", sendBtnEl.textContent, "↑");
+  check("reload session idle -> question non en cours",
+    vm.runInContext("remoteMessages['a1'].items[0].state", ctx), "completed");
+  statusPayload = null;
+
+  // 29. Permission resolue hors GUI (TUI) : la liste serveur vide ferme la modal.
+  resetChatState();
+  vm.runInContext(`
+    pendingPermission = { request: { id: 'per_tui', sessionID: 'ses_a',
+      permission: 'bash', patterns: [], always: [], metadata: {} } };
+  `, ctx);
+  pendingPayload = { ok: true, permission: [], question: [] };
+  await ctx.refreshPendingQuiet();
+  check("permission resolue ailleurs -> modal fermee",
+    vm.runInContext("pendingPermission === null", ctx), true);
+  pendingPayload = null;
+
+  // 30. Bloc de code : les wrappers <pre><code class="language-* hljs"> sont
+  // remplaces par un conteneur simple, le contenu colore est conserve.
+  vm.runInContext(`
+    var host = document.createElement('div');
+    var pre = document.createElement('pre');
+    var code = document.createElement('code');
+    code.className = 'language-bash hljs';
+    var span = document.createElement('span');
+    span.textContent = 'git status';
+    code.appendChild(span);
+    pre.appendChild(code);
+    host.appendChild(pre);
+    unwrapHighlightedCode(code);
+    globalThis.__hostChildren = host.children.length;
+    globalThis.__hostFirstTag = host.children[0] && host.children[0].tagName;
+    globalThis.__hostFirstClass = host.children[0] && host.children[0].className;
+    globalThis.__hostFirstContent = host.children[0] && host.children[0].children.length;
+  `, ctx);
+  check("pre et code remplaces par un conteneur",
+    vm.runInContext("__hostFirstTag", ctx), "DIV");
+  check("conteneur sans classe hljs",
+    vm.runInContext("__hostFirstClass", ctx), "chat-code-block");
+  check("contenu colore conserve dans le conteneur",
+    vm.runInContext("__hostFirstContent", ctx), 1);
+  check("un seul conteneur de code",
+    vm.runInContext("__hostChildren", ctx), 1);
+
+  // 31. Code inline des bulles agents : plus de balise <code>, mot garde en
+  // vert via un span ; les blocs <pre> ne sont pas touches.
+  check("code inline remplace par un span vert",
+    ctx.unwrapInlineCode('<p>un <code>mot</code> ici</p>'),
+    '<p>un <span class="md-code-inline">mot</span> ici</p>');
+  check("code d'un bloc pre conserve",
+    ctx.unwrapInlineCode('<pre><code class="language-bash">ls</code></pre><p><code>x</code></p>'),
+    '<pre><code class="language-bash">ls</code></pre><p><span class="md-code-inline">x</span></p>');
+
+  // 32. Heure de la bulle user : 24 h, jamais AM/PM.
+  check("heure 24h matin", ctx.formatClock(new Date(2026, 0, 1, 8, 5)), "08:05");
+  check("heure 24h midi", ctx.formatClock(new Date(2026, 0, 1, 12, 0)), "12:00");
+  check("heure 24h soir", ctx.formatClock(new Date(2026, 0, 1, 22, 0)), "22:00");
+  check("heure 24h nuit", ctx.formatClock(new Date(2026, 0, 1, 19, 30)), "19:30");
 
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");
 })();
