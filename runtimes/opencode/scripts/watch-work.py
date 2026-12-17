@@ -180,7 +180,15 @@ SECTION_HEADER_RE = re.compile(r"^## Étape (frontend|backend)(?:\s*-\s*.+)?$")
 
 def log(message: str) -> None:
     stamp = paint(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}]", "green")
-    print(f"{stamp} {style_line(message)}", flush=True)
+    line = f"{stamp} {style_line(message)}"
+    try:
+        print(line, flush=True)
+    except UnicodeEncodeError:
+        # Console non UTF-8 (cp1252 sous Windows) : symboles remplaces, jamais
+        # d'exception qui ferait tomber la vague.
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        print(line.encode(encoding, errors="replace").decode(encoding, errors="replace"),
+              flush=True)
 
 
 # --- Sessions OpenCode : une session par (tâche, agent), rotation sur saturation ---

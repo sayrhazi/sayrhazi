@@ -595,18 +595,22 @@ class OpenCodeServer:
                              + self._directory_query(directory))
 
     def respond_permission(self, request_id: str, reply: str,
-                           message: str = "") -> tuple[int, Optional[dict]]:
+                           message: str = "", directory: str = "") -> tuple[int, Optional[dict]]:
         payload = {"reply": reply}
         if message:
             payload["message"] = message
-        return self._request("POST", f"/permission/{request_id}/reply", payload)
+        return self._request("POST", f"/permission/{request_id}/reply"
+                             + self._directory_query(directory), payload)
 
-    def respond_question(self, request_id: str, answers) -> tuple[int, Optional[dict]]:
-        return self._request("POST", f"/question/{request_id}/reply",
-                             {"answers": answers})
+    def respond_question(self, request_id: str, answers,
+                         directory: str = "") -> tuple[int, Optional[dict]]:
+        return self._request("POST", f"/question/{request_id}/reply"
+                             + self._directory_query(directory), {"answers": answers})
 
-    def reject_question(self, request_id: str) -> tuple[int, Optional[dict]]:
-        return self._request("POST", f"/question/{request_id}/reject", {})
+    def reject_question(self, request_id: str,
+                        directory: str = "") -> tuple[int, Optional[dict]]:
+        return self._request("POST", f"/question/{request_id}/reject"
+                             + self._directory_query(directory), {})
 
     def list_permissions(self, directory: str = "") -> tuple[int, Optional[dict]]:
         return self._request("GET", f"/permission" + self._directory_query(directory))
@@ -1111,6 +1115,27 @@ def _parse_tool_data(data_json):
 _PROVIDER_MODELS_CACHE: Optional[dict] = None
 
 
+def _opencode_instance_base() -> tuple[str, str]:
+    """(base HTTP, query `directory`) de l'instance OpenCode du projet.
+
+    Les routes /provider et /config/providers sont routées par workspace :
+    sans `directory`, le serveur répond 499 et le catalogue est vide.
+    """
+    base = "http://127.0.0.1:4096"
+    root = ""
+    srv = globals().get("opencode_server")
+    if srv is not None:
+        base = str(getattr(srv, "base", "") or base)
+        root = str(getattr(srv, "root", "") or "")
+    if not root:
+        handler = globals().get("ServerHandler")
+        root = str(getattr(handler, "project_root", "") or "") if handler is not None else ""
+    if not root:
+        return base, ""
+    import urllib.parse
+    return base, "?directory=" + urllib.parse.quote(root.replace("\\", "/"))
+
+
 def _provider_model_names() -> dict:
     """Retourne {providerID: {modelID: name}} depuis l'API OpenCode (cache en memoire).
 
@@ -1122,7 +1147,8 @@ def _provider_model_names() -> dict:
         return _PROVIDER_MODELS_CACHE
     names: dict = {}
     try:
-        req = urllib.request.Request("http://127.0.0.1:4096/provider", method="GET")
+        base, directory = _opencode_instance_base()
+        req = urllib.request.Request(base + "/provider" + directory, method="GET")
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         providers = list(data.get("all") or []) + list(data.get("connected") or [])
@@ -1204,7 +1230,8 @@ def _provider_catalog() -> list:
         return _PROVIDER_CATALOG_CACHE
     out = []
     try:
-        req = urllib.request.Request("http://127.0.0.1:4096/config/providers", method="GET")
+        base, directory = _opencode_instance_base()
+        req = urllib.request.Request(base + "/config/providers" + directory, method="GET")
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
     except Exception:
@@ -3011,7 +3038,7 @@ class ServerHandler(_mod.Handler):
         if opencode_server is None:
             self._send_json({"ok": False, "message": "OpenCode Server non disponible"}, status=503)
             return
-        sc, result = opencode_server.respond_permission(rid, reply, message)
+        sc, result = opencode_server.respond_permission(rid, reply, message, str(root))
         ok = sc in (200, 201, 204)
         self._send_json({"ok": ok, "session_id": sid, "reply": reply,
                          "error": result.get("error") or result.get("message") if not ok and isinstance(result, dict) else None},
@@ -3038,7 +3065,7 @@ class ServerHandler(_mod.Handler):
         if opencode_server is None:
             self._send_json({"ok": False, "message": "OpenCode Server non disponible"}, status=503)
             return
-        sc, result = opencode_server.respond_question(rid, answers)
+        sc, result = opencode_server.respond_question(rid, answers, str(root))
         ok = sc in (200, 201, 204)
         self._send_json({"ok": ok, "session_id": sid,
                          "error": result.get("error") or result.get("message") if not ok and isinstance(result, dict) else None},
@@ -3055,7 +3082,7 @@ class ServerHandler(_mod.Handler):
         if opencode_server is None:
             self._send_json({"ok": False, "message": "OpenCode Server non disponible"}, status=503)
             return
-        sc, result = opencode_server.reject_question(rid)
+        sc, result = opencode_server.reject_question(rid, str(root))
         ok = sc in (200, 201, 204)
         self._send_json({"ok": ok, "session_id": sid,
                          "error": result.get("error") or result.get("message") if not ok and isinstance(result, dict) else None},
