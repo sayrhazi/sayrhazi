@@ -22,6 +22,12 @@ let watcherBusy = ""; // "", "start" ou "stop" : transition en cours (spinner)
 let currentView = null;
 let isNavigating = false;
 let lastPath = null;
+// Pagination de la discussion : tours complets chargés à la fois (option B).
+const CHAT_TURNS_PER_PAGE = 4;
+var chatMessagePage = {
+  sessionId: "", hasMore: false, nextBefore: null,
+  total: 0, loaded: 0, loadingOlder: false,
+};
 
 // Charge diff.esm.js (implementation maison de diffLines) pour le split view
 // des outils Edit/Patch. Le paquet npm "diff" n'est pas toujours installe,
@@ -269,6 +275,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   startRefresh();
 
   initChatInput();
+  initTraceFilters();
+  initActivityPage();
   // Les mentions @fichier déjà présentes dans la saisie (ex. après un revert)
   // sont reflétées même avant la première frappe.
   renderMentionHighlight();
@@ -335,6 +343,19 @@ function initRouter() {
     const btnReport = document.getElementById("btn-view-report");
     if (btnReport) btnReport.style.display = "none";
     if (btnDebugJsonEl) btnDebugJsonEl.style.display = "none";
+  } else if (path === "/activity") {
+    selectedAgent = null;
+    selectedChatAgent = null;
+    sessionStorage.removeItem('sayrhazi_selected_agent');
+    sessionStorage.removeItem('sayrhazi_selected_chat_agent');
+    showView("activity");
+    highlightNavLink(document.querySelector('.nav-list a[data-view="activity"]'));
+    document.querySelectorAll('.nav-list a[data-agent]').forEach(a => a.classList.remove("active"));
+    const btnReport = document.getElementById("btn-view-report");
+    if (btnReport) btnReport.style.display = "none";
+    if (btnDebugJsonEl) btnDebugJsonEl.style.display = "none";
+    connectSessionEvents();
+    loadActivity();
   } else if (path.startsWith("/agents/")) {
     const agentFile = path.split("/agents/")[1];
     selectedAgent = null;
@@ -345,17 +366,19 @@ function initRouter() {
 }
 
 let lastChatCall = 0;
+// Session à ouvrir après le chargement de la liste (clic depuis Activité).
+var pendingActivityOpen = null;
 
 function navigateTo(url, viewName, agentFile) {
   if (isNavigating) {
-    return;
+    return false;
   }
   isNavigating = true;
   setTimeout(() => { isNavigating = false; }, 1000);
 
   const now = Date.now();
   if (now - lastChatCall < 300) {
-    return;
+    return false;
   }
   lastChatCall = now;
 
@@ -367,7 +390,13 @@ function navigateTo(url, viewName, agentFile) {
   if (viewName === "dashboard") {
     showView("dashboard");
     highlightNavLink(document.querySelector('.nav-list a[data-view="dashboard"]'));
-    document.querySelectorAll('.nav-list a[data-agent]').forEach(a => a.classList.remove('active'));
+    document.querySelectorAll('.nav-list a[data-agent]').forEach(a => a.classList.remove("active"));
+  } else if (viewName === "activity") {
+    showView("activity");
+    highlightNavLink(document.querySelector('.nav-list a[data-view="activity"]'));
+    document.querySelectorAll('.nav-list a[data-agent]').forEach(a => a.classList.remove("active"));
+    connectSessionEvents();
+    loadActivity();
   } else if (viewName === "chat") {
     showView("chat");
     if (agentFile) {
@@ -384,6 +413,7 @@ function navigateTo(url, viewName, agentFile) {
     if (btnDebugJsonEl) btnDebugJsonEl.style.display = "none";
     }
   }
+  return true;
 }
 
 function initNavigation() {
@@ -395,6 +425,8 @@ function initNavigation() {
 
       if (view === "dashboard") {
         navigateTo("/dashboard", "dashboard");
+      } else if (view === "activity") {
+        navigateTo("/activity", "activity");
       } else if (agent) {
         navigateTo("/agents/" + agent, "chat", agent);
       }
@@ -644,6 +676,9 @@ function showAgent(agentFile) {
   if (dashboardLink) dashboardLink.classList.remove('active');
   const chatLink = document.querySelector('.nav-list a[data-view="chat"]');
   if (chatLink) chatLink.classList.remove('active');
+  // Une seule page active : Activité ne doit pas rester allumée en entrant
+  // dans le chat d'un agent (ni l'inverse).
+  document.querySelectorAll('.nav-list a[data-view="activity"]').forEach(a => a.classList.remove('active'));
   const el = (id) => document.getElementById(id);
   if (el("detail-agent-name")) el("detail-agent-name").textContent = agent.agent_file;
   if (el("detail-agent-role")) el("detail-agent-role").textContent = agent.role;
@@ -723,9 +758,8 @@ function showChat(agentFile) {
   document.querySelectorAll('.nav-list a[data-agent]').forEach(a => {
     a.classList.toggle('active', a.dataset.agent === agentFile);
   });
-  // Retirer l'active sur "Vue d'ensemble" quand on est sur un agent
-  const dashboardLink = document.querySelector('.nav-list a[data-view="dashboard"]');
-  if (dashboardLink) dashboardLink.classList.remove('active');
+  // Retirer l'active des liens de vue quand on est sur un agent
+  document.querySelectorAll('.nav-list a[data-view]').forEach(a => a.classList.remove('active'));
 
   // Réinitialiser les deux panneaux
   currentSessionId = null;
@@ -743,8 +777,15 @@ function showChat(agentFile) {
   // conversation affiche « Chargement de la session... » en attendant.
   fetchChatSessions(agentFile).then(function () {
     if (selectedChatAgent !== agentFile) return;
-    if (!chatSessions.length) return;
     const container = document.getElementById("chat-conversation");
+    if (pendingActivityOpen) {
+      const target = pendingActivityOpen;
+      pendingActivityOpen = null;
+      if (container) container.innerHTML = chatPlaceholder("Chargement de la session...", true);
+      loadSessionMessages(target);
+      return;
+    }
+    if (!chatSessions.length) return;
     if (container) {
       container.innerHTML = chatPlaceholder("Chargement de la session...", true);
     }
@@ -1471,7 +1512,8 @@ function disconnectSessionStream() {
 // sans reconstruire la conversation ni afficher de chargement.
 async function finalizeLiveConversation(sessionId) {
   try {
-    const response = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/messages");
+    // Seul le dernier tour est nécessaire pour reposer les pieds de message.
+    const response = await fetch(chatMessagesUrl(sessionId, null, 1));
     if (!response.ok) throw new Error("HTTP " + response.status);
     const data = await response.json();
     const messages = (data.messages || []).slice();
@@ -1590,7 +1632,8 @@ function lastUnidentifiedUserNode(scope) {
 async function syncLiveUserMessageIds(sessionId) {
   if (!sessionId) return;
   try {
-    const response = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/messages");
+    // Les bulles live concernent le tour courant : une page suffit.
+    const response = await fetch(chatMessagesUrl(sessionId, null, 1));
     if (!response.ok) return;
     const data = await response.json();
     const serverUsers = (data.messages || []).filter(m => m && m.role === "user" && m.message_id);
@@ -1815,7 +1858,7 @@ function waitForAgentReply(sessionId, indicator) {
     if (!agentReplyWatch || agentReplyWatch.sessionId !== sessionId) return;
     let done = false;
     try {
-      const response = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/messages");
+    const response = await fetch(chatMessagesUrl(sessionId, null, 1));
       if (response.ok) {
         const data = await response.json();
         const messages = data.messages || [];
@@ -1955,6 +1998,7 @@ function removeChatSession(sessionId) {
   chatSessions = chatSessions.filter(s => s.session !== sessionId);
   if (currentSessionId === sessionId) {
     currentSessionId = null;
+    resetChatMessagePage("");
     updateUsageRing(0);
     disconnectSSE();
     const conv = document.getElementById("chat-conversation");
@@ -2748,6 +2792,7 @@ function connectSessionEvents() {
       delete sessionIdleAt[currentSessionId];
       refreshRunningSessions();
       refreshPendingQuiet();
+      if (currentView === "activity") loadActivity();
     };
     sessionEventSource.onmessage = function (e) {
       let data;
@@ -2917,12 +2962,14 @@ function handleSessionEvent(data) {
         syncSidebarManualRunning();
       }
     }
+    scheduleActivityRefresh();
     return;
   }
 
   if (type === "session.idle") {
     // OpenCode signale la fin de tour : l'agent a fini de répondre.
     finishSessionTurn(sessionId);
+    scheduleActivityRefresh();
     return;
   }
 
@@ -2933,6 +2980,7 @@ function handleSessionEvent(data) {
     const sid = sessionId || currentSessionId;
     if (errorIsAbort(err)) finishSessionTurn(sid);
     else finishSessionTurn(sid, err);
+    scheduleActivityRefresh();
     return;
   }
 
@@ -2968,6 +3016,7 @@ function handleSessionEvent(data) {
     if (sessionId && sessionId === currentSessionId) {
       openPermissionModal(normalizePermissionRequest(props));
     }
+    scheduleActivityRefresh();
     return;
   }
 
@@ -2976,6 +3025,7 @@ function handleSessionEvent(data) {
     if (sessionId && sessionId === currentSessionId) {
       openQuestionBanner(props);
     }
+    scheduleActivityRefresh();
     return;
   }
 
@@ -2988,6 +3038,7 @@ function handleSessionEvent(data) {
     // OpenCode a pu résoudre d'autres demandes (reject global, always) :
     // la liste serveur fait foi.
     refreshPendingQuiet();
+    scheduleActivityRefresh();
     return;
   }
 
@@ -3000,6 +3051,7 @@ function handleSessionEvent(data) {
     }
     settleQuestionItems(sessionId || currentSessionId);
     refreshPendingQuiet();
+    scheduleActivityRefresh();
     return;
   }
 
@@ -3009,6 +3061,7 @@ function handleSessionEvent(data) {
     // OpenCode termine le tour quand une question est refusée (l'outil
     // question échoue) : la session repasse idle, comme dans la TUI.
     finishSessionTurn(sessionId || currentSessionId);
+    scheduleActivityRefresh();
     return;
   }
 }
@@ -3252,6 +3305,111 @@ async function refreshPendingQuiet() {
   }
 }
 
+function resetChatMessagePage(sessionId) {
+  chatMessagePage = {
+    sessionId: sessionId || "", hasMore: false, nextBefore: null,
+    total: 0, loaded: 0, loadingOlder: false,
+  };
+}
+
+// URL des messages : paginée par tours complets (option B), ou complète quand
+// `turns` vaut 0 (mode revert).
+function chatMessagesUrl(sessionId, before, turns) {
+  var url = "/api/chat/session/" + encodeURIComponent(sessionId) + "/messages";
+  var t = turns === undefined ? CHAT_TURNS_PER_PAGE : Number(turns);
+  if (!t) return url;
+  url += "?turns=" + t;
+  if (before !== null && before !== undefined && before !== "") {
+    url += "&before=" + encodeURIComponent(String(before));
+  }
+  return url;
+}
+
+function chatLoadOlderLabel() {
+  var remaining = Math.max(0, Number(chatMessagePage.total || 0) - Number(chatMessagePage.loaded || 0));
+  return "------- Afficher les anciens messages" +
+    (remaining ? " (" + remaining + " restants)" : "") + " -------";
+}
+
+// Ligne en tête de conversation : charge la page plus ancienne au clic.
+function renderLoadOlderRow() {
+  var conv = document.getElementById("chat-conversation");
+  if (!conv) return;
+  var btn = document.getElementById("chat-load-older");
+  if (!chatMessagePage.hasMore) {
+    if (btn) btn.remove();
+    return;
+  }
+  if (!btn) {
+    btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "chat-load-older";
+    btn.className = "chat-load-older";
+    btn.addEventListener("click", function () { loadOlderMessages(); });
+    conv.insertBefore(btn, conv.firstChild);
+  }
+  btn.disabled = !!chatMessagePage.loadingOlder;
+  btn.innerHTML = chatMessagePage.loadingOlder
+    ? '<span class="chat-spinner" aria-hidden="true"></span> Chargement des anciens messages…'
+    : esc(chatLoadOlderLabel());
+}
+
+// Ajoute une page plus ancienne en tête sans casser la position de lecture.
+function prependMessages(messages) {
+  var conv = document.getElementById("chat-conversation");
+  if (!conv) return;
+  var btn = document.getElementById("chat-load-older");
+  var anchor = btn ? btn.nextSibling : conv.firstChild;
+  var before = conv.children.length;
+  messages.forEach(function (m) {
+    if (!m) return;
+    if (m.message_id) remoteMessages[m.message_id] = m;
+    appendChatMessage(m.role, m.text, m.time, m.metrics_only, m.is_reasoning,
+      m.message_id, m.is_tool, m.tool, m.file, m.old_content, m.new_content,
+      m.diff_content, m.tool_content, m.duration, m.reasoning, m.tools, m.items,
+      m.model, m.series_end, m.model_provider);
+  });
+  var added = Array.prototype.slice.call(conv.children).slice(before);
+  added.forEach(function (node) {
+    node.remove();
+    conv.insertBefore(node, anchor);
+  });
+  markLastAgentRow();
+}
+
+async function loadOlderMessages() {
+  if (chatMessagePage.loadingOlder || !chatMessagePage.hasMore) return;
+  var sid = chatMessagePage.sessionId;
+  if (!sid || sid !== currentSessionId) return;
+  chatMessagePage.loadingOlder = true;
+  renderLoadOlderRow();
+  var conv = document.getElementById("chat-conversation");
+  var distanceFromBottom = conv ? conv.scrollHeight - conv.scrollTop : 0;
+  var stick = chatStickToBottom;
+  chatStickToBottom = false;
+  try {
+    var resp = await fetch(chatMessagesUrl(sid, chatMessagePage.nextBefore));
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    var data = await resp.json();
+    if (sid !== currentSessionId) return;
+    var page = (data.messages || []).slice().sort(function (a, b) {
+      return Number(a.seq || 0) - Number(b.seq || 0);
+    });
+    chatMessagePage.hasMore = !!data.has_more;
+    chatMessagePage.nextBefore = data.next_before != null ? data.next_before : null;
+    chatMessagePage.total = Number(data.total || chatMessagePage.total) || chatMessagePage.total;
+    chatMessagePage.loaded += page.length;
+    prependMessages(page);
+    if (conv) conv.scrollTop = conv.scrollHeight - distanceFromBottom;
+  } catch (err) {
+    console.error("Erreur chargement des anciens messages:", err);
+  } finally {
+    chatMessagePage.loadingOlder = false;
+    chatStickToBottom = stick;
+    renderLoadOlderRow();
+  }
+}
+
 async function loadSessionMessages(sessionId, sessionTitle) {
   // Changer de discussion annule l'attente de la réponse en cours.
   stopAgentReplyWatch();
@@ -3267,6 +3425,7 @@ async function loadSessionMessages(sessionId, sessionTitle) {
   if (switching && currentSessionId) stashComposerAttachments(currentSessionId);
   remoteMessages = {};
   currentSessionId = sessionId;
+  resetChatMessagePage(sessionId);
   pendingRevert = null;
   updateRevertBanner();
   // L'indicateur « agent travaille » appartient à la discussion en cours :
@@ -3313,13 +3472,15 @@ async function loadSessionMessages(sessionId, sessionTitle) {
   if (!conv) return;
   if (switching) conv.innerHTML = chatPlaceholder("Chargement de la session...", true);
   try {
-    const infoPromise = fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/info")
+    const infoData = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/info")
       .then(r => (r.ok ? r.json() : null))
       .catch(() => null);
-    const response = await fetch("/api/chat/session/" + encodeURIComponent(sessionId) + "/messages");
+    // En revert, on garde le chargement complet : la frontière et les messages
+    // masqués doivent être connus. Sinon, on ouvre par pages de tours complets.
+    const revertActive = !!(infoData && infoData.revert && infoData.revert.messageID);
+    const response = await fetch(chatMessagesUrl(sessionId, null, revertActive ? 0 : undefined));
     if (!response.ok) throw new Error("Erreur HTTP " + response.status);
     const data = await response.json();
-    const infoData = await infoPromise;
     const messages = (data.messages || []).slice();
     // Garantir l'ordre chronologique selon la sequence retournee par le backend
     messages.sort((a, b) => {
@@ -3328,6 +3489,10 @@ async function loadSessionMessages(sessionId, sessionTitle) {
       if (Number.isFinite(sa) && Number.isFinite(sb)) return sa - sb;
       return 0;
     });
+    chatMessagePage.hasMore = !revertActive && !!data.has_more;
+    chatMessagePage.nextBefore = data.next_before != null ? data.next_before : null;
+    chatMessagePage.total = Number(data.total || messages.length) || messages.length;
+    chatMessagePage.loaded = messages.length;
     conv.innerHTML = "";
 
     // Revert en cours (session.revert != null) : seuls les messages
@@ -3506,6 +3671,7 @@ async function loadSessionMessages(sessionId, sessionTitle) {
     document.querySelectorAll(".chat-session-item").forEach(el => {
       el.classList.toggle("active", el.dataset.sessionId === sessionId);
     });
+    renderLoadOlderRow();
     scrollChatToBottom();
     // Ouverture d'une autre discussion (spinner retire) ou rien n'a le focus :
     // le curseur attend dans la saisie. Un rechargement de la meme discussion
@@ -3541,6 +3707,7 @@ async function startNewSession() {
       currentSessionId = data.session_id;
       selectedModel = null;
       refreshComposerModel();
+      resetChatMessagePage(currentSessionId);
       updateUsageRing(0);
       pendingRevert = null;
       composerAttachments = [];
@@ -4863,7 +5030,7 @@ function renderToolBlock(t) {
     return '<div class="tool-header tool-header-error" style="cursor:pointer;" title="Afficher / masquer l\'erreur">' +
       headerHtml +
       '</div>' +
-      '<div class="tool-error-content" style="display:none;">' +
+      '<div class="tool-error-content" style="display:block;">' +
       '<div style="white-space:pre-wrap; font-family:Fira Code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:#ef4444; padding:0.6rem; background:#1a1a1a; border:1px solid #333; border-radius:0.35rem; margin-top:0.4rem; font-size:12px;">' + esc(errorMsg) + '</div>' +
       '</div>';
   }
@@ -4965,10 +5132,35 @@ function renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider
   return html;
 }
 
+// Familles d'événements (A) : une seule par item, jamais deux. Les filtres de
+// traces (C) réutiliseront cette classification.
+function eventFamily(item) {
+  if (!item) return "";
+  var kind = String(item.kind || "").toLowerCase();
+  if (kind === "reasoning") return "thinking";
+  if (kind === "retry") return "retry";
+  if (kind === "text") return "text";
+  if (kind === "tool") {
+    var state = String(item.state || "").toLowerCase();
+    if (item.error || state === "error") return "error";
+    if (String(item.tool || "").toLowerCase() === "question"
+        && (state === "pending" || state === "running" || !state)) {
+      return "request";
+    }
+    if (state === "completed") return "result";
+    return "tool";
+  }
+  return "";
+}
+
 // Rend le HTML d'un item agent (reasoning | tool | text). Le wrapper externe
-// est porteur de data-part-id pour permettre le remplacement en place.
+// est porteur de data-part-id pour permettre le remplacement en place, et de
+// data-family pour la classification visuelle.
 function renderAgentItemHtml(item, role) {
   var partId = item.part_id ? ' data-part-id="' + esc(item.part_id) + '"' : '';
+  var family = eventFamily(item);
+  var familyAttr = family ? ' data-family="' + esc(family) + '"' : '';
+  var familyClass = family ? ' ev-' + family : '';
   if (item.kind === "reasoning") {
     // Comme la TUI : un raisonnement court (ou sans corps) reste visible et
     // n'a pas de chevron ; un raisonnement long est replié par défaut avec un
@@ -4977,7 +5169,7 @@ function renderAgentItemHtml(item, role) {
     var enCours = !item.duration;
     var texte = String(item.text || "");
     var foldable = texte.length >= REASONING_FOLD_MIN_CHARS;
-    return '<div class="agent-item agent-item--reasoning"' + partId + '>' +
+    return '<div class="agent-item agent-item--reasoning' + familyClass + '"' + partId + familyAttr + '>' +
       '<div class="reasoning-header ' + (foldable ? 'reasoning-foldable' : 'reasoning-indicator') + '"' +
         (foldable ? ' style="cursor:pointer;"' : '') + '>' +
         (enCours
@@ -4996,16 +5188,398 @@ function renderAgentItemHtml(item, role) {
     '</div>';
   }
   if (item.kind === "tool") {
-    return '<div class="agent-item agent-item--tool"' + partId + '>' + renderToolBlock(item) + '</div>';
+    var toolKind = toolKindOf(item);
+    var toolKindAttr = toolKind ? ' data-tool-kind="' + esc(toolKind) + '"' : '';
+    return '<div class="agent-item agent-item--tool' + familyClass + '"' + partId + familyAttr + toolKindAttr + '>' + renderToolBlock(item) + '</div>';
   }
   if (item.kind === "text") {
-    return '<div class="agent-item agent-item--text"' + partId + '>' +
+    return '<div class="agent-item agent-item--text' + familyClass + '"' + partId + familyAttr + '>' +
       '<div class="agent-block-text"><div class="chat-bubble">' +
         renderChatMarkdown(item.text, role) +
       '</div></div>' +
     '</div>';
   }
   return '';
+}
+
+// === Filtres de traces (C) : masquer sans interrompre ========================
+// Onglets principaux : un seul actif à la fois. L'onglet Tools regroupe les
+// appels d'outils et leurs résultats (un outil terminé est un `result`).
+var TRACE_TABS = [
+  { key: "all", label: "Tout", glyph: "\u2261" },
+  { key: "thinking", label: "Thinking", glyph: "\u2022" },
+  { key: "tools", label: "Tools", glyph: "#" },
+  { key: "errors", label: "Errors", glyph: "\u2715" },
+  { key: "requests", label: "Requests", glyph: "\u25b3" },
+  { key: "text", label: "Text", glyph: "\u00b6" },
+];
+var TRACE_TOOL_KINDS = [
+  { key: "bash", label: "Bash" },
+  { key: "edit", label: "Edit/Write" },
+  { key: "read", label: "Read/Search" },
+  { key: "mcp", label: "MCP" },
+  { key: "browser", label: "Browser" },
+  { key: "task", label: "Task" },
+  { key: "web", label: "Web" },
+  { key: "plan", label: "Plan" },
+  // Tous les outils hors des familles nommées (question, file, …) : sans
+  // cette entrée, « Tout désélectionner » les laissait visibles.
+  { key: "other", label: "Autres" },
+];
+var TRACE_TOOL_KIND_KEYS = TRACE_TOOL_KINDS.map(function (t) { return t.key; });
+
+function defaultTraceFilters() {
+  return {
+    tab: "all",
+    toolKinds: TRACE_TOOL_KIND_KEYS.slice(),
+    search: "",
+    hideResults: false,
+  };
+}
+
+var traceFilters = defaultTraceFilters();
+var traceCounts = { all: 0, thinking: 0, tools: 0, errors: 0, requests: 0, text: 0 };
+var traceToolKindCounts = {};
+var traceToolsMenuOpen = false;
+// Clé de persistance courante (ex. « activity:ali ») et items affichés dans
+// l'aperçu de trace de la page Activité.
+var traceContextKey = "";
+var traceSourceItems = [];
+
+function traceFiltersKey(sessionId) {
+  return "sayrhazi.traceFilters." + (sessionId || "default");
+}
+
+function loadTraceFilters(sessionId) {
+  var filters = defaultTraceFilters();
+  try {
+    var raw = JSON.parse(sessionStorage.getItem(traceFiltersKey(sessionId)) || "null");
+    if (!raw || typeof raw !== "object") return filters;
+    if (TRACE_TABS.some(function (t) { return t.key === raw.tab; })) filters.tab = raw.tab;
+    if (typeof raw.hideResults === "boolean") filters.hideResults = raw.hideResults;
+    if (Array.isArray(raw.toolKinds)) {
+      filters.toolKinds = raw.toolKinds.filter(function (k) {
+        return TRACE_TOOL_KIND_KEYS.indexOf(k) >= 0;
+      });
+    }
+  } catch (e) { /* stockage indisponible : défaut */ }
+  return filters;
+}
+
+function saveTraceFilters(sessionId, filters) {
+  if (!sessionId || !filters) return;
+  try {
+    sessionStorage.setItem(traceFiltersKey(sessionId), JSON.stringify({
+      tab: filters.tab || "all",
+      toolKinds: filters.toolKinds || [],
+      hideResults: !!filters.hideResults,
+    }));
+  } catch (e) { /* ignore */ }
+}
+
+// Contexte de l'aperçu de trace (page Activité) : les filtres sont mémorisés
+// par agent, pas par session de chat.
+function setTraceContext(key) {
+  traceContextKey = key || "";
+  traceFilters = loadTraceFilters(traceContextKey);
+  renderTraceFilters();
+}
+
+// Grande famille d'un outil pour les sous-filtres (aucune donnée serveur).
+function toolKindOf(item) {
+  if (!item || item.kind !== "tool") return "";
+  var name = String(item.tool || "").toLowerCase();
+  if (!name) return "other";
+  if (name.indexOf("playwright") === 0 || name.indexOf("browser") >= 0) return "browser";
+  if (name === "bash" || name === "shell" || name === "terminal") return "bash";
+  if (name === "edit" || name === "write" || name === "patch" || name === "multiedit") return "edit";
+  if (name === "read" || name === "grep" || name === "glob" || name === "list" || name === "lsp") return "read";
+  if (name === "task") return "task";
+  if (name.indexOf("web") === 0 || name === "research") return "web";
+  if (name === "todowrite" || name === "todo_write" || name === "todo" || name === "skill") return "plan";
+  if (name.indexOf("mcp") >= 0 || name.indexOf("__") >= 0) return "mcp";
+  return "other";
+}
+
+function traceMatchesSearch(text, query) {
+  var q = String(query || "").trim().toLowerCase();
+  if (!q) return true;
+  return String(text || "").toLowerCase().indexOf(q) >= 0;
+}
+
+// Bascule un type d'outil sans toucher aux autres (liste = types actifs).
+function toggleToolKind(list, kind) {
+  var out = (Array.isArray(list) ? list : []).slice();
+  var i = out.indexOf(kind);
+  if (i >= 0) out.splice(i, 1); else out.push(kind);
+  return out;
+}
+
+// Browser est un serveur MCP : sélectionner MCP inclut les outils navigateur.
+// L'inverse n'est pas vrai (Browser reste un sous-ensemble précis).
+function traceToolKindSelected(kind, selected) {
+  selected = Array.isArray(selected) ? selected : [];
+  if (!selected.length) return false;
+  if (selected.indexOf(kind) >= 0) return true;
+  return kind === "browser" && selected.indexOf("mcp") >= 0;
+}
+
+function traceToolLabel(kind) {
+  var hit = TRACE_TOOL_KINDS.filter(function (t) { return t.key === kind; })[0];
+  return hit ? hit.label : String(kind || "");
+}
+
+// Une formulation par catégorie, commune à tous les agents ({agent} remplacé
+// par le nom affiché). Affichée dans l'aperçu quand l'outil n'a pas servi.
+var TRACE_TOOL_EMPTY_MESSAGES = {
+  bash: "{agent} n'a pas eu besoin du terminal : aucune commande Bash dans cette trace.",
+  edit: "{agent} n'a rien modifié : aucun Edit ou Write dans cette trace.",
+  read: "{agent} n'a rien eu à relire : aucun Read, Grep ou Glob dans cette trace.",
+  mcp: "{agent} n'a sollicité aucun serveur MCP dans cette trace.",
+  browser: "{agent} n'a pas ouvert de navigateur dans cette trace.",
+  task: "{agent} n'a délégué aucune tâche : aucun appel Task dans cette trace.",
+  web: "{agent} n'a rien consulté en ligne : aucun WebFetch, WebSearch ou Research dans cette trace.",
+  plan: "{agent} n'a rien planifié : aucun TodoWrite ou Skill dans cette trace.",
+  other: "{agent} n'a mobilisé aucun autre outil dans cette trace.",
+};
+
+function activityAgentDisplayName(agentFile) {
+  var hit = (activityData.agents || []).filter(function (a) {
+    return a.agent_file === agentFile;
+  })[0];
+  return hit ? (hit.display_name || hit.agent_file) : (agentFile || "L'agent");
+}
+
+function traceToolEmptyMessage(kind, agentFile) {
+  var tpl = TRACE_TOOL_EMPTY_MESSAGES[kind] || "";
+  if (!tpl) return "";
+  return tpl.replace("{agent}", activityAgentDisplayName(agentFile));
+}
+
+// Libellé de l'onglet Tools : Tools 50 (tout), Tools • Bash (un seul),
+// Tools +N (plusieurs), Tools • aucun.
+function traceToolsLabel() {
+  var sel = traceFilters.toolKinds || [];
+  if (sel.length === TRACE_TOOL_KIND_KEYS.length) return "Tools";
+  if (!sel.length) return "Tools \u2022 aucun";
+  if (sel.length === 1) return "Tools \u2022 " + traceToolLabel(sel[0]);
+  return "Tools +" + sel.length;
+}
+
+// input = { family, toolKind, text }. Onglet actif + sous-filtre d'outils +
+// recherche. Le texte simple n'est jamais masqué par les onglets.
+function traceItemVisible(input, filters) {
+  filters = filters || defaultTraceFilters();
+  var family = String((input && input.family) || "");
+  var tab = String(filters.tab || "all");
+  if (tab === "thinking" && family !== "thinking") return false;
+  if (tab === "tools" && ["tool", "result", "retry"].indexOf(family) < 0) return false;
+  if (tab === "errors" && family !== "error") return false;
+  if (tab === "requests" && family !== "request") return false;
+  if (tab === "text" && family !== "text" && family !== "") return false;
+  if (family === "result" && filters.hideResults) return false;
+  var kind = String((input && input.toolKind) || "");
+  if ((family === "tool" || family === "result")
+      && kind
+      && Array.isArray(filters.toolKinds)
+      && !traceToolKindSelected(kind, filters.toolKinds)) {
+    return false;
+  }
+  return traceMatchesSearch(input && input.text, filters.search);
+}
+
+function applyTraceFilterToNode(node) {
+  if (!node || typeof node.getAttribute !== "function") return;
+  var family = node.getAttribute("data-family");
+  if (!family) return;
+  var visible = traceItemVisible({
+    family: family,
+    toolKind: node.getAttribute("data-tool-kind") || "",
+    text: node.textContent || "",
+  }, traceFilters);
+  if (node.classList && node.classList.toggle) node.classList.toggle("trace-hidden", !visible);
+}
+
+function applyTraceFilters(container) {
+  container = container || document.getElementById("activity-trace-preview");
+  if (!container) return;
+  container.querySelectorAll("[data-family]").forEach(applyTraceFilterToNode);
+}
+
+function updateTraceCounts() {
+  var counts = { all: 0, thinking: 0, tools: 0, errors: 0, requests: 0, text: 0 };
+  var kindCounts = {};
+  (traceSourceItems || []).forEach(function (it) {
+    var fam = eventFamily(it);
+    counts.all++;
+    if (fam === "thinking") counts.thinking++;
+    else if (fam === "tool" || fam === "result" || fam === "retry") counts.tools++;
+    else if (fam === "error") counts.errors++;
+    else if (fam === "request") counts.requests++;
+    else counts.text++; // texte simple (ou famille inconnue)
+    if (it && it.kind === "tool") {
+      var k = toolKindOf(it) || "other";
+      kindCounts[k] = (kindCounts[k] || 0) + 1;
+      // Un outil navigateur est un outil MCP : il compte aussi dans MCP.
+      if (k === "browser") kindCounts.mcp = (kindCounts.mcp || 0) + 1;
+    }
+  });
+  traceCounts = counts;
+  traceToolKindCounts = kindCounts;
+  document.querySelectorAll("[data-trace-count]").forEach(function (el) {
+    var key = el.getAttribute("data-trace-count");
+    el.textContent = String(counts[key] || 0);
+  });
+  document.querySelectorAll("[data-tool-count]").forEach(function (el) {
+    var key = el.getAttribute("data-tool-count");
+    el.textContent = String(kindCounts[key] || 0);
+  });
+}
+
+function renderTraceFilters() {
+  var bar = document.getElementById("trace-filters");
+  if (!bar) return;
+  bar.hidden = !traceContextKey || !activityTraceSessionId;
+  updateTraceCounts();
+  var chips = document.getElementById("trace-filter-chips");
+  var toolsTabBtn = null;
+  if (chips) {
+    chips.innerHTML = TRACE_TABS.map(function (t) {
+      var on = (traceFilters.tab || "all") === t.key;
+      var label = t.key === "tools" ? traceToolsLabel() : t.label;
+      // Le compteur reste visible sauf quand le libellé Tools porte déjà
+      // le sous-filtre (Tools • Bash / Tools +N).
+      var showCount = !(t.key === "tools"
+        && (traceFilters.toolKinds || []).length !== TRACE_TOOL_KIND_KEYS.length);
+      var menuOpen = t.key === "tools" && traceToolsMenuOpen;
+      return '<button type="button" role="tab" class="trace-tab' +
+        (on ? " trace-tab--active" : "") + (menuOpen ? " trace-tab--menu" : "") +
+        '" data-trace-tab="' + t.key + '" aria-selected="' + (on ? "true" : "false") + '"' +
+        (t.key === "tools"
+          ? ' aria-haspopup="menu" aria-expanded="' + (menuOpen ? "true" : "false") + '"' : '') + '>' +
+        '<span class="trace-tab-glyph" aria-hidden="true">' + esc(t.glyph) + '</span>' +
+        '<span class="trace-tab-label">' + esc(label) + '</span>' +
+        (showCount
+          ? ' <span class="trace-chip-count" data-trace-count="' + t.key + '">' +
+            (traceCounts[t.key] || 0) + '</span>'
+          : '') +
+      '</button>';
+    }).join("");
+    chips.querySelectorAll(".trace-tab").forEach(function (btn) {
+      if (btn.getAttribute("data-trace-tab") === "tools") toolsTabBtn = btn;
+      btn.addEventListener("click", function () {
+        var key = btn.getAttribute("data-trace-tab");
+        if (key === "tools") {
+          if (traceFilters.tab === "tools") traceToolsMenuOpen = !traceToolsMenuOpen;
+          else { traceFilters.tab = "tools"; traceToolsMenuOpen = true; }
+        } else {
+          traceFilters.tab = key;
+          traceToolsMenuOpen = false;
+        }
+        saveTraceFilters(traceContextKey, traceFilters);
+        renderTraceFilters();
+        renderActivityTrace();
+      });
+    });
+  }
+  var tools = document.getElementById("trace-filter-tools");
+  if (tools) {
+    tools.hidden = !traceToolsMenuOpen;
+    if (traceToolsMenuOpen) {
+      var tous = traceFilters.toolKinds.length === TRACE_TOOL_KIND_KEYS.length;
+      tools.innerHTML =
+        '<div class="trace-tools-actions">' +
+          '<button type="button" data-tools-action="toggle">' +
+            (tous ? "Tout désélectionner" : "Tout sélectionner") +
+          '</button>' +
+        '</div>' +
+        TRACE_TOOL_KINDS.map(function (t) {
+          var on = traceFilters.toolKinds.indexOf(t.key) >= 0;
+          return '<button type="button" class="trace-tool-item' + (on ? " trace-tool-item--on" : "") +
+            '" data-tool-kind="' + t.key + '" role="menuitemcheckbox" aria-checked="' + (on ? "true" : "false") + '"' +
+            (t.key === "mcp" ? ' title="Inclut les outils navigateur (MCP)"' : '') + '>' +
+            '<span class="trace-tool-check" aria-hidden="true">' + (on ? "\u2713" : "") + '</span>' +
+            '<span class="trace-tool-name">' + esc(t.label) + '</span>' +
+            '<span class="trace-tool-count" data-tool-count="' + t.key + '">' +
+              (traceToolKindCounts[t.key] || 0) + '</span>' +
+          '</button>';
+        }).join("");
+      tools.querySelectorAll(".trace-tool-item").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          // Bascule indépendante : les autres types gardent leur état.
+          traceFilters.toolKinds = toggleToolKind(traceFilters.toolKinds, btn.getAttribute("data-tool-kind"));
+          saveTraceFilters(traceContextKey, traceFilters);
+          renderTraceFilters();
+          renderActivityTrace();
+        });
+    });
+      tools.querySelectorAll("[data-tools-action]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var all = traceFilters.toolKinds.length === TRACE_TOOL_KIND_KEYS.length;
+          traceFilters.toolKinds = all ? [] : TRACE_TOOL_KIND_KEYS.slice();
+          saveTraceFilters(traceContextKey, traceFilters);
+          renderTraceFilters();
+          renderActivityTrace();
+        });
+      });
+      // Menu flottant sous l'onglet Tools (comme le menu du titre de session).
+      if (toolsTabBtn) {
+        var rect = toolsTabBtn.getBoundingClientRect();
+        var mw = tools.offsetWidth || 240;
+        var mh = tools.offsetHeight || 280;
+        tools.style.position = "fixed";
+        tools.style.left = Math.min(Math.max(4, rect.left),
+          Math.max(4, window.innerWidth - mw - 8)) + "px";
+        tools.style.top = Math.min(rect.bottom + 4,
+          Math.max(4, window.innerHeight - mh - 8)) + "px";
+      }
+    }
+  }
+  var search = document.getElementById("trace-filter-search");
+  if (search && search.value !== traceFilters.search) search.value = traceFilters.search || "";
+  var hide = document.getElementById("trace-filter-hide-results");
+  if (hide) hide.checked = !!traceFilters.hideResults;
+}
+
+function initTraceFilters() {
+  var search = document.getElementById("trace-filter-search");
+  if (search) {
+    search.addEventListener("input", function () {
+      traceFilters.search = search.value || "";
+      applyTraceFilters();
+    });
+  }
+  var hide = document.getElementById("trace-filter-hide-results");
+  if (hide) {
+    hide.addEventListener("change", function () {
+      traceFilters.hideResults = !!hide.checked;
+      saveTraceFilters(traceContextKey, traceFilters);
+      applyTraceFilters();
+    });
+  }
+  // Fermeture du menu Tools au clic extérieur ou avec Échap. pointerdown
+  // arrive AVANT le clic qui reconstruit les onglets : le noeud cliqué est
+  // encore dans le DOM et la détection d'appartenance reste fiable.
+  document.addEventListener("pointerdown", function (e) {
+    if (!traceToolsMenuOpen) return;
+    var menu = document.getElementById("trace-filter-tools");
+    var tab = document.querySelector('[data-trace-tab="tools"]');
+    var target = e && e.target;
+    if (menu && menu.contains && menu.contains(target)) return;
+    if (tab && tab.contains && tab.contains(target)) return;
+    traceToolsMenuOpen = false;
+    renderTraceFilters();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (!traceToolsMenuOpen || e.key !== "Escape") return;
+    traceToolsMenuOpen = false;
+    renderTraceFilters();
+  });
+  window.addEventListener("resize", function () {
+    if (!traceToolsMenuOpen) return;
+    traceToolsMenuOpen = false;
+    renderTraceFilters();
+  });
 }
 
 function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId, isTool, tool, file, oldContent, newContent, diffContent, toolContent, duration, reasoning, tools, items, model, seriesEnd, modelProvider) {
@@ -6541,7 +7115,9 @@ function renderChatMarkdown(text, role) {
     ADD_ATTR: ["class"],
     ADD_TAGS: ["pre", "code", "span"],
   });
-  if (String(role || "") === "agent") html = unwrapInlineCode(html);
+  // En streaming le rôle OpenCode arrive en « assistant », au rechargement en
+  // « agent » : même rendu dans les deux cas.
+  if (/^(agent|assistant)$/i.test(String(role || ""))) html = unwrapInlineCode(html);
   return html;
 }
 
@@ -7032,6 +7608,1497 @@ function cancelQuestion() {
     refreshPendingQuiet();
   });
 }
+
+// === Page Activité (D) : sessions actives du projet =========================
+var activityRefreshTimer = null;
+var activityLoading = false;
+var ACTIVITY_STALE_MS = 5 * 60 * 1000;
+var ACTIVITY_CONTEXT_WARN = 85;
+var activityPeriod = "all";
+var activityData = { agents: [], sessionsByAgent: {}, statuses: {}, pendingBySession: {} };
+var activitySelectedAgent = "";
+var activityTraceSessionId = "";
+var activityTraceItems = [];
+var activityTraceTokens = null;
+var activityTraceTokensAvailable = false;
+var activityTraceHourly = null;
+var activityTraceLoadId = 0;
+
+function activityIsActive(status) {
+  var t = String((status && status.type) || "");
+  return t === "busy" || t === "retry";
+}
+
+// Bornes de la période choisie (0 = tout). Les sessions actives restent
+// toujours incluses.
+function activityPeriodCutoff(period, nowMs) {
+  var now = Number(nowMs) || Date.now();
+  if (period === "today") {
+    var d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+  if (period === "7d") return now - 7 * 24 * 3600 * 1000;
+  return 0;
+}
+
+function activitySessionsFor(agentFile) {
+  var list = (activityData.sessionsByAgent || {})[agentFile] || [];
+  var cutoff = activityPeriodCutoff(activityPeriod, Date.now());
+  if (!cutoff) return list.slice();
+  var statuses = activityData.statuses || {};
+  return list.filter(function (s) {
+    return activityIsActive(statuses[s.session]) || Number(s.created || 0) >= cutoff;
+  });
+}
+
+function pendingCount(pending, key) {
+  if (!pending) return 0;
+  var value = pending[key];
+  return Array.isArray(value) ? value.length : Number(value || 0);
+}
+
+function activityLastEventTime(messages, items) {
+  var last = 0;
+  (items || []).forEach(function (it) {
+    var t = Number(it && it.time) || 0;
+    if (t > last) last = t;
+  });
+  (messages || []).forEach(function (m) {
+    var t = Number(m && m.time_raw) || 0;
+    if (t > last) last = t;
+  });
+  return last;
+}
+
+function activityHasError(messages, items) {
+  for (var i = (items || []).length - 1; i >= 0; i--) {
+    var it = items[i];
+    if (it && it.kind === "tool"
+        && (it.error || String(it.state || "").toLowerCase() === "error")) return true;
+  }
+  for (var j = (messages || []).length - 1; j >= 0; j--) {
+    if (messages[j] && messages[j].error) return true;
+  }
+  return false;
+}
+
+// Anomalies d'une session active : inactivité prolongée, retry, erreur,
+// contexte proche de la limite.
+function activityAlerts(input, nowMs) {
+  var now = Number(nowMs) || Date.now();
+  var out = [];
+  var status = String((input && input.status) || "");
+  var last = Number((input && input.lastActivity) || 0);
+  if ((status === "busy" || status === "retry") && last && now - last > ACTIVITY_STALE_MS) {
+    out.push("stale");
+  }
+  if (Number(input && input.retryCount) >= 1) out.push("retry");
+  if (input && input.hasError) out.push("error");
+  if (Number(input && input.usagePct) >= ACTIVITY_CONTEXT_WARN) out.push("context");
+  return out;
+}
+
+function activityAlertLabel(code, row) {
+  if (code === "stale") return "inactif depuis " + activityElapsedLabel(row && row.lastActivity);
+  if (code === "retry") return "retry en cours";
+  if (code === "error") return "erreur";
+  if (code === "context") {
+    return "contexte " + Math.round(Number(row && row.usage) || 0) + " %";
+  }
+  return "";
+}
+
+function activityItemsFromMessages(messages) {
+  var out = [];
+  (messages || []).forEach(function (m) {
+    ((m && m.items) || []).forEach(function (it) { out.push(it); });
+  });
+  return out;
+}
+
+function activityCurrentTool(items) {
+  for (var i = (items || []).length - 1; i >= 0; i--) {
+    var it = items[i];
+    if (!it || it.kind !== "tool") continue;
+    var state = String(it.state || "").toLowerCase();
+    if (state === "running" || state === "pending") return it;
+  }
+  return null;
+}
+
+function activityToolLabel(item) {
+  if (!item) return "";
+  var tool = String(item.tool || "outil");
+  var detail = String(item.file || item.params || "");
+  if (!detail && item.tool_content) {
+    detail = String(item.tool_content).split("\n")[0].replace(/^\$\s*/, "");
+  }
+  return tool + (detail ? " " + detail : "");
+}
+
+function activitySubagentCount(items) {
+  var n = 0;
+  (items || []).forEach(function (it) {
+    if (!it || it.kind !== "tool" || String(it.tool || "").toLowerCase() !== "task") return;
+    var status = String((it.subagent || {}).status || "").toLowerCase();
+    if (status === "running" || status === "pending") n += 1;
+  });
+  return n;
+}
+
+function activityTurnStart(messages) {
+  for (var i = (messages || []).length - 1; i >= 0; i--) {
+    var m = messages[i];
+    if (m && m.role === "agent") return Number(m.time_raw || 0) || 0;
+  }
+  return 0;
+}
+
+function activityElapsedLabel(startMs, nowMs) {
+  var start = Number(startMs || 0);
+  if (!start) return "";
+  var total = Math.max(0, Math.floor(((nowMs || Date.now()) - start) / 1000));
+  var sec = total % 60;
+  var min = Math.floor(total / 60) % 60;
+  var hours = Math.floor(total / 3600);
+  if (hours) return hours + " h " + String(min).padStart(2, "0") + " min";
+  if (min) return min + " min " + String(sec).padStart(2, "0") + " s";
+  return sec + " s";
+}
+
+function activityFetchJson(url, fallback) {
+  return fetch(url).then(function (resp) {
+    if (!resp.ok) return fallback;
+    return resp.json().catch(function () { return fallback; });
+  }).catch(function () { return fallback; });
+}
+
+// Toutes les discussions connues du projet (l'historique est déjà borné au
+// répertoire du projet par le backend), fusionnées par session.
+async function loadActivity() {
+  var listEl = document.getElementById("activity-active-list");
+  if (!listEl || activityLoading) return;
+  activityLoading = true;
+  try {
+    var rootEl = document.getElementById("activity-root");
+    if (rootEl) rootEl.textContent = String(window.__sayrhaziRoot || "");
+    var stats = await activityFetchJson("/api/chat/activity-stats", {});
+    var statusData = await activityFetchJson("/api/chat/session-status", { statuses: {} });
+    var statuses = statusData.statuses || {};
+    var agents = await activityFetchAgents();
+    var histories = await Promise.all(agents.map(function (a) {
+      return activityFetchJson("/api/chat/history/" + encodeURIComponent(a.agent_file), { messages: [] });
+    }));
+    var sessionsByAgent = {};
+    var bySession = {};
+    agents.forEach(function (a, i) {
+      var list = (histories[i].messages || []).filter(function (m) { return m && m.session; });
+      sessionsByAgent[a.agent_file] = list;
+      list.forEach(function (m) { bySession[m.session] = m; });
+    });
+    var activeIds = Object.keys(statuses).filter(function (sid) {
+      return activityIsActive(statuses[sid]);
+    });
+    var pendingBySession = {};
+    var rows = await Promise.all(activeIds.map(async function (sid) {
+      var entry = bySession[sid] || {};
+      var info = await activityFetchJson("/api/chat/session/" + encodeURIComponent(sid) + "/info", {});
+      var pending = await activityFetchJson("/api/chat/session/" + encodeURIComponent(sid) + "/pending", {});
+      var msgs = await activityFetchJson("/api/chat/session/" + encodeURIComponent(sid) + "/messages", { messages: [] });
+      var items = activityItemsFromMessages(msgs.messages || []);
+      var agentFile = String(info.agent || entry.agent_file || entry.agent || "");
+      pendingBySession[sid] = {
+        permission: Array.isArray(pending.permission) ? pending.permission : [],
+        question: Array.isArray(pending.question) ? pending.question : [],
+      };
+      // Session active absente de l'historique (plus ancienne que sa fenêtre) :
+      // on la garde visible et cliquable.
+      if (!bySession[sid]) {
+        var synth = {
+          session: sid,
+          title: String(info.title || sid),
+          created: Number(info.created || 0) || Date.now(),
+          agent_file: agentFile,
+        };
+        bySession[sid] = synth;
+        if (!sessionsByAgent[agentFile]) sessionsByAgent[agentFile] = [];
+        sessionsByAgent[agentFile].unshift(synth);
+      }
+      var status = String((statuses[sid] || {}).type || "busy");
+      var usage = typeof info.usage_pct === "number" ? info.usage_pct : null;
+      var lastActivity = activityLastEventTime(msgs.messages || [], items);
+      return {
+        sessionID: sid,
+        agentFile: agentFile,
+        title: String(info.title || entry.title || sid),
+        status: status,
+        currentTool: activityCurrentTool(items),
+        subagentCount: activitySubagentCount(items),
+        pendingPermission: pendingCount(pendingBySession[sid], "permission"),
+        pendingQuestion: pendingCount(pendingBySession[sid], "question"),
+        start: activityTurnStart(msgs.messages || []),
+        lastActivity: lastActivity,
+        usage: usage,
+        alerts: activityAlerts({
+          status: status,
+          lastActivity: lastActivity,
+          retryCount: status === "retry" ? 1 : 0,
+          hasError: activityHasError(msgs.messages || [], items),
+          usagePct: usage,
+        }),
+      };
+    }));
+    rows.sort(function (a, b) {
+      return Number(b.lastActivity || b.start || 0) - Number(a.lastActivity || a.start || 0);
+    });
+    var pendingRequests = activityPendingRequests(rows, pendingBySession);
+    // Un endpoint absent (serveur pas encore redémarré) ou en erreur ne doit
+    // pas afficher un faux zéro : la carte montre alors n/d.
+    var statsOk = stats && stats.ok !== false
+      && stats.messages !== undefined && stats.messages !== null
+      && Number.isFinite(Number(stats.messages));
+    activityData = {
+      agents: agents,
+      sessionsByAgent: sessionsByAgent,
+      statuses: statuses,
+      pendingBySession: pendingBySession,
+      pendingRequests: pendingRequests,
+      activeRows: rows,
+      projectSessions: (stats && stats.sessions !== undefined && stats.sessions !== null)
+        ? Number(stats.sessions) : undefined,
+      projectMessages: statsOk ? Number(stats.messages) : null,
+    };
+    var msgCountEl = document.getElementById("activity-message-count");
+    if (msgCountEl) {
+      msgCountEl.textContent = activityData.projectMessages === null
+        ? "n/d" : String(activityData.projectMessages || 0);
+    }
+    renderActivityRows(rows);
+    renderActivityPending(pendingRequests);
+    renderActivityHeatmap();
+    renderProjectActivityCharts();
+    var files = agents.map(function (a) { return a.agent_file; });
+    if (!activitySelectedAgent || files.indexOf(activitySelectedAgent) < 0) {
+      var firstActive = rows.length ? rows[0].agentFile : "";
+      activitySelectedAgent = (firstActive && files.indexOf(firstActive) >= 0)
+        ? firstActive
+        : (files[0] || "");
+    }
+    renderActivityAgentCards();
+    loadActivityTraceForAgent(activitySelectedAgent);
+    renderActivityAgentPanel();
+  } finally {
+    activityLoading = false;
+  }
+}
+
+// Nombre de sessions distinctes du projet (toutes sections confondues).
+function activityProjectSessionCount() {
+  // Compteur serveur (toutes les sessions, pas seulement les 10 de l'historique).
+  if (activityData.projectSessions !== null && activityData.projectSessions !== undefined) {
+    return Number(activityData.projectSessions) || 0;
+  }
+  var seen = {};
+  var n = 0;
+  Object.keys(activityData.sessionsByAgent || {}).forEach(function (agent) {
+    (activityData.sessionsByAgent[agent] || []).forEach(function (s) {
+      if (s && s.session && !seen[s.session]) {
+        seen[s.session] = true;
+        n += 1;
+      }
+    });
+  });
+  return n;
+}
+
+// Coût cumulé des sessions du projet (la carte de synthèse remplace le
+// compteur de demandes en attente, déjà visible sur chaque session active).
+function activityProjectCost() {
+  var total = 0;
+  Object.keys(activityData.sessionsByAgent || {}).forEach(function (agent) {
+    (activityData.sessionsByAgent[agent] || []).forEach(function (s) {
+      var c = parseFloat(String((s && s.cost) || "").replace(/[^0-9.\-]/g, ""));
+      if (isFinite(c)) total += c;
+    });
+  });
+  return total;
+}
+
+function renderActivityRows(rows) {
+  var listEl = document.getElementById("activity-active-list");
+  var activeEl = document.getElementById("activity-active-count");
+  var labelEl = document.getElementById("activity-active-label");
+  var costEl = document.getElementById("activity-cost-total");
+  var activeCount = (rows || []).length;
+  if (activeEl) activeEl.textContent = String(activityProjectSessionCount());
+  if (labelEl) labelEl.textContent = "sessions du projet · " + activeCount +
+    " active" + (activeCount > 1 ? "s" : "");
+  if (costEl) costEl.textContent = "$" + activityProjectCost().toFixed(2);
+  if (!listEl) return;
+  if (!rows || !rows.length) {
+    listEl.innerHTML = '<div class="activity-empty">Aucune session active pour ce projet.</div>';
+    return;
+  }
+  listEl.innerHTML = rows.map(function (r) {
+    var badges = "";
+    if (r.pendingPermission) badges += '<span class="activity-badge activity-badge--request">\u25b3 ' + r.pendingPermission + '</span>';
+    if (r.pendingQuestion) badges += '<span class="activity-badge activity-badge--request">? ' + r.pendingQuestion + '</span>';
+    if (r.subagentCount) badges += '<span class="activity-badge"># ' + r.subagentCount + '</span>';
+    (r.alerts || []).forEach(function (code) {
+      badges += '<span class="activity-alert activity-alert--' + code + '">' +
+        esc(activityAlertLabel(code, r)) + '</span>';
+    });
+    var sub = [];
+    if (r.currentTool) sub.push(esc(activityToolLabel(r.currentTool)));
+    var elapsed = activityElapsedLabel(r.start);
+    if (elapsed) sub.push(esc(elapsed));
+    if (r.usage !== null && r.usage !== undefined) sub.push(esc(String(r.usage) + " % contexte"));
+    return '<button type="button" class="activity-row" data-session-id="' + escAttr(r.sessionID) + '" data-agent="' + escAttr(r.agentFile) + '">' +
+      '<span class="activity-dot activity-dot--' + (r.status === "retry" ? "retry" : "busy") + '" aria-hidden="true"></span>' +
+      '<span class="activity-main">' +
+        '<span class="activity-title">' + esc(r.title) + '</span>' +
+        '<span class="activity-sub">' + (sub.join(" · ") || "en cours") + '</span>' +
+      '</span>' +
+      '<span class="activity-badges">' + badges + '</span>' +
+    '</button>';
+  }).join("");
+  listEl.querySelectorAll(".activity-row").forEach(function (row) {
+    row.addEventListener("click", function () {
+      openActivitySession(row.getAttribute("data-agent"), row.getAttribute("data-session-id"));
+    });
+  });
+}
+
+// Demandes en attente (permissions/questions) des sessions actives.
+function activityPendingRequests(rows, pendingBySession) {
+  var out = [];
+  (rows || []).forEach(function (r) {
+    var pending = (pendingBySession || {})[r.sessionID] || {};
+    (pending.permission || []).forEach(function (req) {
+      var kind = permissionKind(req);
+      out.push({
+        sessionID: r.sessionID,
+        agentFile: r.agentFile,
+        title: r.title,
+        kind: "permission",
+        label: kind.title,
+        detail: Array.isArray(req.patterns) ? req.patterns.join(", ") : "",
+      });
+    });
+    (pending.question || []).forEach(function (req) {
+      var first = (req && req.questions && req.questions[0]) || {};
+      out.push({
+        sessionID: r.sessionID,
+        agentFile: r.agentFile,
+        title: r.title,
+        kind: "question",
+        label: String(first.header || "Question"),
+        detail: String(first.question || ""),
+      });
+    });
+  });
+  return out;
+}
+
+function renderActivityPending(list) {
+  var el = document.getElementById("activity-pending-list");
+  if (!el) return;
+  if (!list || !list.length) {
+    el.innerHTML = '<div class="activity-empty">Aucune demande en attente.</div>';
+    return;
+  }
+  el.innerHTML = list.map(function (r) {
+    return '<button type="button" class="activity-row activity-pending-row" data-agent="' +
+      escAttr(r.agentFile) + '" data-session-id="' + escAttr(r.sessionID) + '">' +
+      '<span class="activity-badge activity-badge--request">' +
+        (r.kind === "permission" ? "\u25b3" : "?") + '</span>' +
+      '<span class="activity-main">' +
+        '<span class="activity-title">' + esc(r.label) + '</span>' +
+        '<span class="activity-sub">' + esc(r.title) +
+          (r.detail ? " · " + esc(r.detail) : "") + '</span>' +
+      '</span>' +
+      '<span class="activity-open-hint">Ouvrir \u2197</span>' +
+    '</button>';
+  }).join("");
+  el.querySelectorAll(".activity-row").forEach(function (row) {
+    row.addEventListener("click", function () {
+      openActivitySession(row.getAttribute("data-agent"), row.getAttribute("data-session-id"));
+    });
+  });
+}
+
+// Export des sessions du projet (période courante, sessions actives gardées).
+function activityExportRows(agents, sessionsByAgent, statuses, period, nowMs) {
+  var cutoff = activityPeriodCutoff(period, nowMs);
+  var rows = [["agent", "session", "titre", "etat", "cree_le", "modele", "tokens", "cout"]];
+  (agents || []).forEach(function (a) {
+    (sessionsByAgent[a.agent_file] || []).forEach(function (s) {
+      var status = (statuses || {})[s.session] || null;
+      var active = activityIsActive(status);
+      if (cutoff && !active && Number(s.created || 0) < cutoff) return;
+      rows.push([
+        a.display_name || a.agent_file,
+        String(s.session || ""),
+        String(s.title || ""),
+        active ? String(status.type || "busy") : "idle",
+        s.created ? new Date(Number(s.created)).toISOString() : "",
+        String(s.model || ""),
+        String(s.tokens == null ? "" : s.tokens),
+        String(s.cost || ""),
+      ]);
+    });
+  });
+  return rows;
+}
+
+function csvCell(value) {
+  var s = String(value == null ? "" : value);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function activityCsv(agents, sessionsByAgent, statuses, period, nowMs) {
+  return activityExportRows(agents, sessionsByAgent, statuses, period, nowMs)
+    .map(function (r) { return r.map(csvCell).join(","); })
+    .join("\n");
+}
+
+function activityExportJson(agents, sessionsByAgent, statuses, period, nowMs) {
+  var rows = activityExportRows(agents, sessionsByAgent, statuses, period, nowMs);
+  var header = rows.shift();
+  var sessions = rows.map(function (r) {
+    var obj = {};
+    header.forEach(function (h, i) { obj[h] = r[i]; });
+    return obj;
+  });
+  return JSON.stringify({
+    project: String((typeof window !== "undefined" && window.__sayrhaziRoot) || ""),
+    period: period || "all",
+    generated_at: new Date(nowMs || Date.now()).toISOString(),
+    sessions: sessions,
+  }, null, 2);
+}
+
+function downloadActivityText(filename, mime, text) {
+  try {
+    var blob = new Blob([text], { type: mime });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  } catch (e) {
+    console.error("[activity] export impossible", e);
+  }
+}
+
+function activityExport(kind) {
+  var agents = activityData.agents || [];
+  var byAgent = {};
+  agents.forEach(function (a) { byAgent[a.agent_file] = activitySessionsFor(a.agent_file); });
+  var stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  var statuses = activityData.statuses || {};
+  if (kind === "csv") {
+    downloadActivityText("sayrhazi-activite-" + activityPeriod + "-" + stamp + ".csv",
+      "text/csv;charset=utf-8", activityCsv(agents, byAgent, statuses, activityPeriod));
+    return;
+  }
+  downloadActivityText("sayrhazi-activite-" + activityPeriod + "-" + stamp + ".json",
+    "application/json", activityExportJson(agents, byAgent, statuses, activityPeriod));
+}
+
+// Une entrée par agent : les rôles legacy (frontend/backend) doublonnent
+// Ali et Bamse dans la réponse brute.
+function dedupeAgentEntries(list) {
+  var seen = {};
+  return (Array.isArray(list) ? list : []).filter(function (a) {
+    var file = a && a.agent_file;
+    if (!file || seen[file]) return false;
+    seen[file] = true;
+    return true;
+  });
+}
+
+async function activityFetchAgents() {
+  var data = await activityFetchJson("/api/chat/agents", { agents: [] });
+  return dedupeAgentEntries(data.agents);
+}
+
+// Resume d'un agent a partir de ses sessions du projet (aucune donnee machine).
+function activityAgentSummary(agentFile, sessions) {
+  var statuses = activityData.statuses || {};
+  var pendingMap = activityData.pendingBySession || {};
+  var ids = {};
+  var active = 0, cost = 0, tokens = 0, last = 0, pending = 0;
+  var models = {};
+  (sessions || []).forEach(function (s) {
+    if (!s) return;
+    if (s.session) ids[s.session] = true;
+    if (activityIsActive(statuses[s.session])) active++;
+    var c = parseFloat(String(s.cost || "").replace(/[^0-9.\-]/g, ""));
+    if (isFinite(c)) cost += c;
+    var tk = Number(s.tokens);
+    if (isFinite(tk)) tokens += tk;
+    var created = Number(s.created || 0);
+    if (created > last) last = created;
+    if (s.model && s.model !== "n/d") models[s.model] = true;
+  });
+  Object.keys(ids).forEach(function (sid) {
+    var p = pendingMap[sid] || {};
+    pending += pendingCount(p, "permission") + pendingCount(p, "question");
+  });
+  return {
+    active: active, total: (sessions || []).length, cost: cost, tokens: tokens,
+    last: last, pending: pending, models: Object.keys(models),
+  };
+}
+
+function activityDateTime(ms) {
+  try {
+    return new Date(Number(ms)).toLocaleString("fr-FR", {
+      day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+  } catch (e) { return ""; }
+}
+
+function activityKpi(label, value) {
+  return '<div class="activity-kpi">' +
+    '<span class="activity-kpi-value">' + esc(value) + '</span>' +
+    '<span class="activity-kpi-label">' + esc(label) + '</span>' +
+  '</div>';
+}
+
+function renderActivityAgentCards() {
+  var strip = document.getElementById("activity-agent-cards");
+  if (!strip) return;
+  var statuses = activityData.statuses || {};
+  strip.innerHTML = (activityData.agents || []).map(function (a) {
+    var sessions = activityData.sessionsByAgent[a.agent_file] || [];
+    var active = sessions.filter(function (s) {
+      return activityIsActive(statuses[s.session]);
+    }).length;
+    var selected = a.agent_file === activitySelectedAgent;
+    var color = AGENT_COLORS[a.agent_file] || "#94a3b8";
+    return '<button type="button" role="tab" aria-selected="' + (selected ? "true" : "false") +
+      '" class="activity-agent-card' + (selected ? " activity-agent-card--selected" : "") +
+      '" data-agent="' + escAttr(a.agent_file) + '" style="--agent:' + escAttr(color) + '">' +
+      '<span class="activity-agent-mono">' + esc(agentMonogram(a.agent_file)) + '</span>' +
+      '<span class="activity-agent-name">' + esc(a.display_name || a.agent_file) + '</span>' +
+      '<span class="activity-agent-state">' + (active
+        ? '<span class="activity-dot activity-dot--busy" aria-hidden="true"></span>' +
+          active + ' active' + (active > 1 ? 's' : '')
+        : 'au repos') + '</span>' +
+    '</button>';
+  }).join("");
+  strip.querySelectorAll(".activity-agent-card").forEach(function (card) {
+    card.addEventListener("click", function () {
+      selectActivityAgent(card.getAttribute("data-agent"));
+    });
+  });
+}
+
+function renderActivityAgentPanel() {
+  var agent = (activityData.agents || []).filter(function (a) {
+    return a.agent_file === activitySelectedAgent;
+  })[0] || null;
+  var sessions = activitySessionsFor(activitySelectedAgent);
+  var summary = activityAgentSummary(activitySelectedAgent, sessions);
+  var titleEl = document.getElementById("activity-agent-title");
+  if (titleEl) titleEl.textContent = agent ? (agent.display_name || agent.agent_file) : "-";
+  var metaEl = document.getElementById("activity-agent-meta");
+  if (metaEl) {
+    metaEl.textContent = [(agent && agent.role) || "", summary.models.join(", ")]
+      .filter(Boolean).join(" · ");
+  }
+  var kpis = document.getElementById("activity-agent-kpis");
+  if (kpis) {
+    kpis.innerHTML = [
+      activityKpi("Sessions actives", String(summary.active)),
+      activityKpi("Sessions", String(summary.total)),
+      activityKpi("Coût", "$" + summary.cost.toFixed(2)),
+      activityKpi("Contexte cumulé", formatTokensCompact(summary.tokens)),
+      activityKpi("Demandes", String(summary.pending)),
+      activityKpi("Dernière activité", summary.last ? activityDateTime(summary.last) : "-"),
+    ].join("");
+  }
+  renderActivityAgentSessions(activitySelectedAgent, sessions);
+}
+
+function renderActivityAgentSessions(agentFile, sessions) {
+  var el = document.getElementById("activity-agent-sessions");
+  if (!el) return;
+  var statuses = activityData.statuses || {};
+  var pendingMap = activityData.pendingBySession || {};
+  // Même ordre que la barre latérale du chat : dernière session utilisée en
+  // tête (time_updated décroissant, fourni par l'historique).
+  var sorted = (sessions || []).slice().sort(function (a, b) {
+    return Number(b.updated || b.created || 0) - Number(a.updated || a.created || 0);
+  });
+  if (!sorted.length) {
+    el.innerHTML = '<div class="activity-empty">Aucune session pour cet agent.</div>';
+    return;
+  }
+  el.innerHTML = sorted.map(function (s) {
+    var st = statuses[s.session];
+    var active = activityIsActive(st);
+    var pending = pendingMap[s.session] || {};
+    var badges = "";
+    if (pendingCount(pending, "permission")) badges += '<span class="activity-badge activity-badge--request">\u25b3 ' + pendingCount(pending, "permission") + '</span>';
+    if (pendingCount(pending, "question")) badges += '<span class="activity-badge activity-badge--request">? ' + pendingCount(pending, "question") + '</span>';
+    var sub = [
+      s.time || activityDateTime(s.created),
+      s.model && s.model !== "n/d" ? s.model : "",
+      s.tokens ? formatTokensCompact(s.tokens) + " tok" : "",
+      s.cost && s.cost !== "n/d" ? s.cost : "",
+    ].filter(Boolean).join(" · ");
+    var dot = active
+      ? (String(st.type) === "retry" ? "activity-dot--retry" : "activity-dot--busy")
+      : "activity-dot--idle";
+    var selected = String(s.session) === String(activityTraceSessionId);
+    return '<div class="activity-row activity-session-row' +
+        (selected ? " activity-session-row--selected" : "") +
+        '" role="button" tabindex="0" title="Inspecter la trace de cette session"' +
+        ' data-session-id="' + escAttr(s.session) + '" data-agent="' + escAttr(agentFile) + '">' +
+      '<span class="activity-dot ' + dot + '" aria-hidden="true"></span>' +
+      '<span class="activity-main">' +
+        '<span class="activity-title">' + esc(String(s.title || s.session)) + '</span>' +
+        '<span class="activity-sub">' + esc(sub) + '</span>' +
+      '</span>' +
+      '<span class="activity-badges">' + badges + '</span>' +
+      '<button type="button" class="activity-session-open" data-agent="' + escAttr(agentFile) +
+        '" data-open-session="' + escAttr(s.session) +
+        '" title="Ouvrir dans le chat" aria-label="Ouvrir dans le chat">\u2197</button>' +
+    '</div>';
+  }).join("");
+  el.querySelectorAll(".activity-session-row").forEach(function (row) {
+    var select = function () {
+      selectActivityTraceSession(row.getAttribute("data-agent"), row.getAttribute("data-session-id"));
+    };
+    row.addEventListener("click", select);
+    row.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(); }
+    });
+  });
+  el.querySelectorAll(".activity-session-open").forEach(function (btn) {
+    btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      openActivitySession(btn.getAttribute("data-agent"), btn.getAttribute("data-open-session"));
+    });
+  });
+}
+
+// Sélectionne la session dont on inspecte la trace (sans quitter la page).
+function selectActivityTraceSession(agentFile, sessionId) {
+  if (!agentFile || !sessionId) return;
+  loadActivityTraceForAgent(agentFile, sessionId);
+  renderActivityAgentSessions(agentFile, activityData.sessionsByAgent[agentFile] || []);
+}
+
+// === Graphiques de la page Activité (Chart.js local) =======================
+var activityCharts = {};
+
+function activityChartPalette(n) {
+  var base = ["#38bdf8", "#22c55e", "#f59e0b", "#ef4444", "#a78bfa",
+              "#14b8a6", "#f472b6", "#84cc16", "#f97316"];
+  var out = [];
+  for (var i = 0; i < n; i++) out.push(base[i % base.length]);
+  return out;
+}
+
+function activityCostByAgent(agents, sessionsByAgent) {
+  var rows = [];
+  (agents || []).forEach(function (a) {
+    var cost = 0;
+    (sessionsByAgent[a.agent_file] || []).forEach(function (s) {
+      var c = parseFloat(String((s && s.cost) || "").replace(/[^0-9.\-]/g, ""));
+      if (isFinite(c)) cost += c;
+    });
+    if (cost > 0) rows.push({ label: a.display_name || a.agent_file, value: Number(cost.toFixed(2)) });
+  });
+  rows.sort(function (x, y) { return y.value - x.value; });
+  return {
+    labels: rows.map(function (r) { return r.label; }),
+    values: rows.map(function (r) { return r.value; }),
+  };
+}
+
+function activitySessionsByAgent(agents, sessionsByAgent, statuses) {
+  var labels = [], fullLabels = [], active = [], inactive = [];
+  (agents || []).forEach(function (a) {
+    var list = sessionsByAgent[a.agent_file] || [];
+    if (!list.length) return;
+    var nActive = list.filter(function (s) {
+      return activityIsActive((statuses || {})[s.session]);
+    }).length;
+    // Initiales sur l'axe (comme les pastilles), nom complet en infobulle.
+    labels.push(String(agentMonogram(a.agent_file) || "").toUpperCase());
+    fullLabels.push(a.display_name || a.agent_file);
+    active.push(nActive);
+    inactive.push(Math.max(0, list.length - nActive));
+  });
+  return { labels: labels, fullLabels: fullLabels, active: active, inactive: inactive };
+}
+
+function activityTokensByAgent(agents, sessionsByAgent) {
+  var labels = [], fullLabels = [], values = [];
+  // Tous les agents, dans l'ordre de la configuration (pas de tri ni de
+  // suppression des zéros) : l'axe reste stable et complet.
+  (agents || []).forEach(function (a) {
+    var tokens = 0;
+    (sessionsByAgent[a.agent_file] || []).forEach(function (s) {
+      var n = Number(s && s.tokens);
+      if (isFinite(n)) tokens += n;
+    });
+    labels.push(String(agentMonogram(a.agent_file) || "").toUpperCase());
+    fullLabels.push(a.display_name || a.agent_file);
+    values.push(tokens);
+  });
+  return { labels: labels, fullLabels: fullLabels, values: values };
+}
+
+// Nombre de tokens abrégé pour les axes : 4K, 1.2M (jamais 4.0K).
+function formatChartTokens(n) {
+  var num = Number(n);
+  if (!isFinite(num) || num === 0) return "0";
+  if (Math.abs(num) >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+  if (Math.abs(num) >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, "") + "K";
+  return String(Math.round(num));
+}
+
+function activitySessionShare(agents, sessionsByAgent) {
+  var labels = [], values = [];
+  (agents || []).forEach(function (a) {
+    var n = (sessionsByAgent[a.agent_file] || []).length;
+    if (!n) return;
+    labels.push(a.display_name || a.agent_file);
+    values.push(n);
+  });
+  return { labels: labels, values: values };
+}
+
+// Heatmap : une ligne par agent, une colonne par jour (N derniers jours),
+// valeur = nombre de sessions créées ce jour-là. Données du projet seulement.
+function activityHeatmapData(agents, sessionsByAgent, nowMs, days) {
+  var n = Math.max(1, Number(days) || 14);
+  var now = Number(nowMs) || Date.now();
+  var dayMs = 24 * 3600 * 1000;
+  var startDate = new Date(now);
+  startDate.setHours(0, 0, 0, 0);
+  var start = startDate.getTime() - (n - 1) * dayMs;
+  var labels = [];
+  for (var i = 0; i < n; i++) {
+    labels.push(new Date(start + i * dayMs).toLocaleDateString("fr-FR", {
+      day: "2-digit", month: "2-digit",
+    }));
+  }
+  var rows = (agents || []).map(function (a) {
+    var cells = [];
+    for (var j = 0; j < n; j++) cells.push(0);
+    (sessionsByAgent[a.agent_file] || []).forEach(function (s) {
+      // Jour de création de la session.
+      var c = Number(s && s.created) || 0;
+      if (!c || c < start) return;
+      var idx = Math.floor((c - start) / dayMs);
+      if (idx >= 0 && idx < n) cells[idx]++;
+    });
+    return {
+      file: a.agent_file,
+      label: a.display_name || a.agent_file,
+      monogram: String(agentMonogram(a.agent_file) || "").toUpperCase(),
+      cells: cells,
+    };
+  });
+  var max = 0;
+  rows.forEach(function (r) {
+    r.cells.forEach(function (v) { if (v > max) max = v; });
+  });
+  return { labels: labels, rows: rows, max: max };
+}
+
+function renderActivityHeatmap() {
+  var el = document.getElementById("activity-heatmap");
+  if (!el) return;
+  var data = activityHeatmapData(
+    activityData.agents || [], activityData.sessionsByAgent || {}, Date.now(), 14);
+  if (!data.rows.length) {
+    el.innerHTML = '<div class="activity-empty">Aucune session pour ce projet.</div>';
+    return;
+  }
+  var cols = "style=\"grid-template-columns: 2.2rem repeat(" + data.labels.length +
+    ", minmax(0, 1fr));\"";
+  var head = '<div class="heatmap-row heatmap-row--head" ' + cols + '>' +
+    '<span class="heatmap-agent"></span>' +
+    data.labels.map(function (l) {
+      return '<span class="heatmap-label">' + esc(l) + '</span>';
+    }).join("") + '</div>';
+  var body = data.rows.map(function (r) {
+    return '<div class="heatmap-row" ' + cols + '>' +
+      '<span class="heatmap-agent" title="' + escAttr(r.label) + '">' + esc(r.monogram) + '</span>' +
+      r.cells.map(function (v, i) {
+        return '<span class="heatmap-cell heatmap-cell--' + Math.min(4, v) + '" title="' +
+          escAttr(r.label + " · " + data.labels[i] + " : " + v + " session(s) créée(s)") + '">' +
+          (v ? v : "") + '</span>';
+      }).join("") +
+    '</div>';
+  }).join("");
+  var legend = '<div class="heatmap-legend"><span>moins</span>' +
+    [0, 1, 2, 3, 4].map(function (n) {
+      return '<span class="heatmap-cell heatmap-cell--' + n + '" aria-hidden="true"></span>';
+    }).join("") +
+    '<span>plus</span></div>';
+  el.innerHTML = head + body + legend;
+}
+
+function traceFamilyDistribution(items) {
+  var counts = {};
+  (items || []).forEach(function (it) {
+    if (!it || it.kind !== "tool") return;
+    var k = toolKindOf(it) || "other";
+    counts[k] = (counts[k] || 0) + 1;
+  });
+  var labels = [], values = [];
+  TRACE_TOOL_KINDS.forEach(function (t) {
+    if (counts[t.key]) {
+      labels.push(t.label);
+      values.push(counts[t.key]);
+    }
+  });
+  return { labels: labels, values: values };
+}
+
+function traceTopToolData(items, limit) {
+  var counts = {};
+  (items || []).forEach(function (it) {
+    if (!it || it.kind !== "tool") return;
+    var name = String(it.tool || "?");
+    counts[name] = (counts[name] || 0) + 1;
+  });
+  var rows = Object.keys(counts).map(function (k) { return { label: k, value: counts[k] }; });
+  rows.sort(function (a, b) { return b.value - a.value; });
+  rows = rows.slice(0, limit || 8);
+  return {
+    labels: rows.map(function (r) { return r.label; }),
+    values: rows.map(function (r) { return r.value; }),
+  };
+}
+
+// Activité par minute sur les N dernières minutes (items horodatés par le
+// serveur avec le time_created de leur part).
+// Libellé horaire court (15h), calculé depuis l'heure locale - aucune date en dur.
+function formatHourTick(ms) {
+  var d = new Date(Number(ms));
+  return String(d.getHours()).padStart(2, "0") + "h";
+}
+
+// Activité par heure : 24 heures complètes + l'heure en cours, de la même
+// heure hier à la même heure aujourd'hui (25 points).
+function traceActivityLast24h(items, anchorMs) {
+  var anchor = Number(anchorMs) || Date.now();
+  var hourMs = 3600000;
+  var endHour = Math.floor(anchor / hourMs);
+  var startHour = endHour - 24;
+  var buckets = [];
+  for (var i = 0; i < 25; i++) buckets.push(0);
+  (items || []).forEach(function (it) {
+    var t = Number(it && it.time);
+    if (!isFinite(t)) return;
+    var h = Math.floor(t / hourMs);
+    if (h < startHour || h > endHour) return;
+    buckets[h - startHour]++;
+  });
+  var labels = [], values = [], total = 0;
+  for (var h = startHour; h <= endHour; h++) {
+    labels.push(formatHourTick(h * hourMs));
+    var n = buckets[h - startHour];
+    values.push(n);
+    total += n;
+  }
+  return { labels: labels, values: values, total: total,
+           start: startHour * hourMs, end: endHour * hourMs };
+}
+
+// Variante pré-agrégée : [[heure_ms, nombre], …] fournie par le serveur pour
+// toute la session (indépendant de la pagination).
+function traceHourlyFromBuckets(hourly, anchorMs) {
+  var anchor = Number(anchorMs) || Date.now();
+  var hourMs = 3600000;
+  var endHour = Math.floor(anchor / hourMs);
+  var startHour = endHour - 24;
+  var map = {};
+  (hourly || []).forEach(function (pair) {
+    if (!pair) return;
+    map[Number(pair[0])] = Number(pair[1]) || 0;
+  });
+  var labels = [], values = [], total = 0;
+  for (var h = startHour; h <= endHour; h++) {
+    labels.push(formatHourTick(h * hourMs));
+    var n = map[h * hourMs] || 0;
+    values.push(n);
+    total += n;
+  }
+  return { labels: labels, values: values, total: total,
+           start: startHour * hourMs, end: endHour * hourMs };
+}
+// Somme de la répartition native des tokens des messages d'une session.
+function traceTokenBreakdown(messages) {
+  var out = { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0 };
+  (messages || []).forEach(function (m) {
+    var t = m && m.tokens_breakdown;
+    if (!t || typeof t !== "object") return;
+    Object.keys(out).forEach(function (k) {
+      var n = Number(t[k]);
+      if (isFinite(n)) out[k] += n;
+    });
+  });
+  return out;
+}
+
+function chartsAvailable() {
+  if (typeof Chart !== "undefined") return true;
+  ["activity-project-charts", "activity-agent-charts"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.hidden = true;
+  });
+  return false;
+}
+
+// === Vague lumineuse sur les barres des agents actifs ========================
+var activityWaveRegistered = false;
+
+function activityReducedMotion() {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function activityWavePlugin() {
+  return {
+    id: "activityWave",
+    afterDatasetsDraw: function (chart) {
+      var opts = chart.options && chart.options.plugins && chart.options.plugins.activityWave;
+      var active = opts && opts.active;
+      if (!active || !active.length || !chart.ctx) return;
+      var meta = chart.getDatasetMeta(0);
+      if (!meta || !meta.data) return;
+      var seconds = Date.now() / 1000;
+      active.forEach(function (index) {
+        var bar = meta.data[index];
+        if (!bar || typeof bar.getProps !== "function") return;
+        var p = bar.getProps(["x", "y", "base", "width", "height", "horizontal"], true);
+        var rect;
+        if (p.horizontal) {
+          rect = { x: Math.min(p.base, p.x), y: p.y - p.height / 2,
+                   w: Math.abs(p.x - p.base), h: p.height };
+        } else {
+          rect = { x: p.x - p.width / 2, y: Math.min(p.y, p.base),
+                   w: p.width, h: Math.abs(p.base - p.y) };
+        }
+        if (!rect.w || !rect.h) return;
+        var ctx = chart.ctx;
+        // Effet « liquide dans un tube » : surface ondulante animée, remplissage
+        // dégradé sous la vague.
+        var amp = Math.min(4, Math.max(1.5, rect.h / 6));
+        var phase = seconds * 2.4;
+        var steps = Math.max(10, Math.floor(rect.w / 2));
+        var surface = function (ratio) {
+          return rect.y
+            + amp * Math.sin(ratio * Math.PI * 4 + phase)
+            + amp * 0.45 * Math.sin(ratio * Math.PI * 6 - phase * 1.3);
+        };
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(rect.x, rect.y, rect.w, rect.h);
+        ctx.clip();
+        var grad = ctx.createLinearGradient(0, rect.y, 0, rect.y + rect.h);
+        grad.addColorStop(0, "rgba(134,239,172,.75)");
+        grad.addColorStop(1, "rgba(34,197,94,.22)");
+        ctx.beginPath();
+        ctx.moveTo(rect.x, rect.y + rect.h);
+        for (var i = 0; i <= steps; i++) {
+          var ratio = i / steps;
+          ctx.lineTo(rect.x + ratio * rect.w, surface(ratio));
+        }
+        ctx.lineTo(rect.x + rect.w, rect.y + rect.h);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+        // Ligne de surface plus claire.
+        ctx.beginPath();
+        for (var j = 0; j <= steps; j++) {
+          var ratio2 = j / steps;
+          var yy = surface(ratio2);
+          if (j === 0) ctx.moveTo(rect.x, yy);
+          else ctx.lineTo(rect.x + ratio2 * rect.w, yy);
+        }
+        ctx.strokeStyle = "rgba(220,252,231,.85)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      });
+    },
+  };
+}
+
+function ensureActivityWavePlugin() {
+  if (activityWaveRegistered || typeof Chart === "undefined") return;
+  Chart.register(activityWavePlugin());
+  activityWaveRegistered = true;
+}
+
+function stopActivityWave(chart) {
+  if (!chart) return;
+  chart.__activityWave = false;
+  if (chart.__activityWaveRaf) cancelAnimationFrame(chart.__activityWaveRaf);
+  chart.__activityWaveRaf = null;
+}
+
+// Boucle continue uniquement tant qu'un agent est actif ; aucune donnée
+// n'est modifiée, seul un reflet est dessiné par-dessus les barres vertes.
+function setActivityWave(chart, active) {
+  if (!chart) return;
+  if (!chart.options.plugins) chart.options.plugins = {};
+  chart.options.plugins.activityWave = { active: active || [] };
+  var wants = active && active.length && !activityReducedMotion();
+  if (!wants) {
+    stopActivityWave(chart);
+    return;
+  }
+  if (chart.__activityWave) return;
+  chart.__activityWave = true;
+  var tick = function () {
+    if (!chart.__activityWave) return;
+    if (!(typeof document !== "undefined" && document.hidden)) chart.draw();
+    chart.__activityWaveRaf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+function destroyActivityChart(id) {
+  if (!activityCharts[id]) return;
+  stopActivityWave(activityCharts[id]);
+  try { activityCharts[id].destroy(); } catch (e) { /* ignore */ }
+  delete activityCharts[id];
+}
+
+function upsertActivityChart(id, type, data, options) {
+  if (typeof Chart === "undefined") return null;
+  var canvas = document.getElementById(id);
+  if (!canvas || typeof canvas.getContext !== "function") return null;
+  destroyActivityChart(id);
+  activityCharts[id] = new Chart(canvas.getContext("2d"), {
+    type: type,
+    data: data,
+    options: Object.assign({
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: { legend: { display: false } },
+    }, options || {}),
+  });
+  return activityCharts[id];
+}
+
+function activityAxis() {
+  return {
+    x: { grid: { color: "rgba(148,163,184,.12)" }, ticks: { color: "#94a3b8" } },
+    y: { grid: { display: false }, ticks: { color: "#94a3b8" } },
+  };
+}
+
+function renderProjectActivityCharts() {
+  if (!chartsAvailable()) return;
+  if (Chart.defaults) {
+    Chart.defaults.color = "#94a3b8";
+    Chart.defaults.borderColor = "rgba(148,163,184,.15)";
+    if (Chart.defaults.font) Chart.defaults.font.family = "'Fira Code', monospace";
+  }
+  var agents = activityData.agents || [];
+  var byAgent = {};
+  agents.forEach(function (a) { byAgent[a.agent_file] = activitySessionsFor(a.agent_file); });
+  ensureActivityWavePlugin();
+  var cost = activityCostByAgent(agents, byAgent);
+  upsertActivityChart("chart-cost-agent", "bar", {
+    labels: cost.labels,
+    datasets: [{ label: "Coût ($)", data: cost.values, backgroundColor: "#38bdf8", borderRadius: 4 }],
+  }, { indexAxis: "y", scales: activityAxis() });
+  var ses = activitySessionsByAgent(agents, byAgent, activityData.statuses || {});
+  var sessionsChart = upsertActivityChart("chart-sessions-agent", "bar", {
+    labels: ses.labels,
+    datasets: [
+      { label: "Actives", data: ses.active, backgroundColor: "#22c55e" },
+      { label: "Inactives", data: ses.inactive, backgroundColor: "#475569" },
+    ],
+  }, {
+    plugins: {
+      legend: { display: true, labels: { color: "#94a3b8", boxWidth: 10 } },
+      tooltip: {
+        callbacks: {
+          title: function (items) {
+            var i = items && items.length ? items[0].dataIndex : 0;
+            return ses.fullLabels[i] || (items && items.length ? items[0].label : "");
+          },
+        },
+      },
+    },
+    scales: {
+      x: { stacked: true, grid: { color: "rgba(148,163,184,.12)" }, ticks: { color: "#94a3b8" } },
+      y: { stacked: true, grid: { display: false }, ticks: { color: "#94a3b8" } },
+    },
+  });
+  // Vague lumineuse uniquement sur les barres des agents actifs (segment vert).
+  var activeIdx = [];
+  ses.active.forEach(function (n, i) { if (n > 0) activeIdx.push(i); });
+  setActivityWave(sessionsChart, activeIdx);
+  var tokens = activityTokensByAgent(agents, byAgent);
+  upsertActivityChart("chart-tokens-agent", "line", {
+    labels: tokens.labels,
+    datasets: [{
+      label: "Tokens",
+      data: tokens.values,
+      borderColor: "#14b8a6",
+      // Dégradé vertical sous la courbe (haut plus dense, bas transparent).
+      backgroundColor: function (context) {
+        var chart = context && context.chart;
+        var area = chart && chart.chartArea;
+        var canvasCtx = chart && chart.ctx;
+        if (!area || !canvasCtx || !canvasCtx.createLinearGradient) return "rgba(20,184,166,.18)";
+        var gradient = canvasCtx.createLinearGradient(0, area.top, 0, area.bottom);
+        gradient.addColorStop(0, "rgba(20,184,166,.38)");
+        gradient.addColorStop(1, "rgba(20,184,166,0)");
+        return gradient;
+      },
+      pointBackgroundColor: "#14b8a6",
+      pointBorderColor: "#0f172a",
+      pointRadius: 2,
+      pointHoverRadius: 4,
+      borderWidth: 1.5,
+      fill: true,
+      tension: 0.3,
+    }],
+  }, {
+    plugins: {
+      tooltip: {
+        callbacks: {
+          title: function (items) {
+            var i = items && items.length ? items[0].dataIndex : 0;
+            return tokens.fullLabels[i] || "";
+          },
+          label: function (item) {
+            return "Tokens : " + formatChartTokens(item.parsed.y);
+          },
+        },
+      },
+    },
+    scales: {
+      x: { grid: { color: "rgba(148,163,184,.12)" }, ticks: { color: "#94a3b8" } },
+      y: {
+        grid: { color: "rgba(148,163,184,.12)" },
+        ticks: {
+          color: "#94a3b8",
+          callback: function (value) { return formatChartTokens(value); },
+        },
+      },
+    },
+  });
+  var share = activitySessionShare(agents, byAgent);
+  upsertActivityChart("chart-sessions-share", "doughnut", {
+    labels: share.labels,
+    datasets: [{ data: share.values, backgroundColor: activityChartPalette(share.values.length), borderWidth: 0 }],
+  }, { plugins: { legend: { display: true, position: "bottom", labels: { color: "#94a3b8", boxWidth: 10 } } } });
+}
+
+function renderAgentActivityCharts() {
+  if (!chartsAvailable()) return;
+  var dist = traceFamilyDistribution(traceSourceItems);
+  upsertActivityChart("chart-agent-tools", "doughnut", {
+    labels: dist.labels,
+    datasets: [{ data: dist.values, backgroundColor: activityChartPalette(dist.values.length), borderWidth: 0 }],
+  }, { plugins: { legend: { display: true, position: "bottom", labels: { color: "#94a3b8", boxWidth: 10 } } } });
+  var top = traceTopToolData(traceSourceItems, 8);
+  upsertActivityChart("chart-agent-top-tools", "bar", {
+    labels: top.labels,
+    datasets: [{ label: "Appels", data: top.values, backgroundColor: "#a78bfa", borderRadius: 4 }],
+  }, { indexAxis: "y", scales: activityAxis() });
+
+  // Toujours la fenêtre [heure actuelle - 24 h, heure actuelle], que l'agent
+  // soit actif ou non : les événements de la session restent dans cette
+  // fenêtre. Aucune date en dur.
+  var perHour = activityTraceHourly
+    ? traceHourlyFromBuckets(activityTraceHourly, Date.now())
+    : traceActivityLast24h(traceSourceItems, Date.now());
+  var activityWrap = document.getElementById("chart-agent-activity-wrap");
+  var hasTime = !!activityTraceHourly || (traceSourceItems || []).some(function (it) {
+    return Number(it && it.time) > 0;
+  });
+  // Sans horodatage du tout (serveur pas encore redémarré), on masque.
+  if (hasTime) {
+    if (activityWrap) activityWrap.hidden = false;
+    upsertActivityChart("chart-agent-activity", "line", {
+    labels: perHour.labels,
+    datasets: [{
+      label: "Événements",
+      data: perHour.values,
+      borderColor: "#38bdf8",
+      backgroundColor: function (context) {
+        var chart = context && context.chart;
+        var area = chart && chart.chartArea;
+        var canvasCtx = chart && chart.ctx;
+        if (!area || !canvasCtx || !canvasCtx.createLinearGradient) return "rgba(56,189,248,.18)";
+        var gradient = canvasCtx.createLinearGradient(0, area.top, 0, area.bottom);
+        gradient.addColorStop(0, "rgba(56,189,248,.38)");
+        gradient.addColorStop(1, "rgba(56,189,248,0)");
+        return gradient;
+      },
+      pointRadius: 1.5,
+      borderWidth: 1.5,
+      fill: true,
+      tension: 0.3,
+    }],
+  }, {
+    plugins: {
+      tooltip: {
+        callbacks: {
+          label: function (item) { return item.parsed.y + " événement(s)"; },
+        },
+      },
+    },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: "#94a3b8", autoSkip: true, maxTicksLimit: 25, maxRotation: 0 } },
+      y: {
+        beginAtZero: true,
+        grid: { color: "rgba(148,163,184,.12)" },
+        ticks: { color: "#94a3b8", precision: 0 },
+      },
+    },
+    });
+  } else {
+    destroyActivityChart("chart-agent-activity");
+    if (activityWrap) activityWrap.hidden = true;
+  }
+
+  var tb = activityTraceTokens || { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0 };
+  var tokenCanvas = document.getElementById("chart-agent-tokens-type");
+  var tokenNote = document.getElementById("chart-agent-tokens-type-note");
+  if (activityTraceTokensAvailable) {
+    if (tokenCanvas) tokenCanvas.hidden = false;
+    if (tokenNote) tokenNote.hidden = true;
+    upsertActivityChart("chart-agent-tokens-type", "bar", {
+    labels: ["Entrée", "Sortie", "Raisonnement", "Cache lu", "Cache écrit"],
+    datasets: [{
+      label: "Tokens",
+      data: [tb.input, tb.output, tb.reasoning, tb.cache_read, tb.cache_write],
+      backgroundColor: activityChartPalette(5),
+      borderRadius: 4,
+    }],
+  }, {
+    indexAxis: "y",
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          label: function (item) { return " " + formatChartTokens(item.parsed.x); },
+        },
+      },
+    },
+    scales: {
+      x: {
+        grid: { color: "rgba(148,163,184,.12)" },
+        ticks: { color: "#94a3b8", callback: function (v) { return formatChartTokens(v); } },
+      },
+      y: { grid: { display: false }, ticks: { color: "#94a3b8" } },
+    },
+    });
+  } else {
+    destroyActivityChart("chart-agent-tokens-type");
+    if (tokenCanvas) tokenCanvas.hidden = true;
+    if (tokenNote) tokenNote.hidden = false;
+  }
+}
+
+function selectActivityAgent(agentFile) {
+  if (!agentFile) return;
+  activitySelectedAgent = agentFile;
+  traceToolsMenuOpen = false;
+  renderActivityAgentCards();
+  loadActivityTraceForAgent(agentFile);
+  renderActivityAgentPanel();
+}
+
+// Session inspectée : celle demandée, sinon la plus pertinente (active
+// d'abord, puis la plus récente).
+function activityTraceTargetForAgent(agentFile, sessionId) {
+  if (sessionId) return String(sessionId);
+  // Même ordre que le chat : la session la plus récemment utilisée d'abord.
+  var sessions = (activityData.sessionsByAgent[agentFile] || []).slice().sort(function (a, b) {
+    return Number(b.updated || b.created || 0) - Number(a.updated || a.created || 0);
+  });
+  return sessions[0] ? String(sessions[0].session) : "";
+}
+
+async function loadActivityTraceForAgent(agentFile, sessionId) {
+  var loadId = ++activityTraceLoadId;
+  if (!agentFile) {
+    activityTraceSessionId = "";
+    activityTraceItems = [];
+    traceSourceItems = [];
+    renderActivityTrace();
+    return;
+  }
+  var targetId = activityTraceTargetForAgent(agentFile, sessionId);
+  // Même agent + même session : on garde l'affichage courant pendant le
+  // rechargement (pas de boîte d'outils vidée ni de décalage visuel).
+  var sameContext = activityTraceSessionId === targetId
+    && traceContextKey === "activity:" + agentFile;
+  activityTraceSessionId = targetId;
+  if (!sameContext) {
+    activityTraceItems = [];
+    traceSourceItems = [];
+    activityTraceTokens = null;
+    activityTraceTokensAvailable = false;
+    activityTraceHourly = null;
+    setTraceContext("activity:" + agentFile);
+    renderActivityTrace();
+  }
+  if (!activityTraceSessionId) return;
+  var msgs = await activityFetchJson(
+    "/api/chat/session/" + encodeURIComponent(activityTraceSessionId) + "/messages",
+    { messages: null });
+  if (loadId !== activityTraceLoadId) return; // un autre agent a été sélectionné
+  if (!msgs || !Array.isArray(msgs.messages)) return; // échec : garder l'existant
+  // Remplacement atomique : la trace et le menu ne passent jamais par vide.
+  activityTraceItems = activityItemsFromMessages(msgs.messages || []);
+  traceSourceItems = activityTraceItems.slice();
+  activityTraceTokens = msgs.tokens_breakdown_total || traceTokenBreakdown(msgs.messages || []);
+  activityTraceTokensAvailable = !!msgs.tokens_breakdown_total
+    || (msgs.messages || []).some(function (m) { return m && m.tokens_breakdown; });
+  activityTraceHourly = Array.isArray(msgs.hourly) ? msgs.hourly : null;
+  renderActivityTrace();
+  // Menu ouvert : ne pas le reconstruire, seuls les compteurs changent.
+  if (!traceToolsMenuOpen) renderTraceFilters();
+  renderAgentActivityCharts();
+}
+
+function renderActivityTraceItem(item) {
+  if (!item) return "";
+  var family = eventFamily(item) || "text";
+  var kind = item.kind === "tool" ? toolKindOf(item) : "";
+  var label = "";
+  var body = "";
+  if (item.kind === "reasoning") {
+    label = "Thinking";
+    body = String(item.text || "");
+  } else if (item.kind === "text") {
+    label = "Text";
+    body = String(item.text || "");
+  } else if (item.kind === "retry") {
+    label = "Retry";
+    body = String(item.error_message || "");
+  } else if (item.kind === "tool") {
+    label = String(item.tool || "Tool") + (item.state ? " · " + item.state : "");
+    var bits = [];
+    if (item.file) bits.push(item.file);
+    if (item.params) bits.push(item.params);
+    if (item.error) bits.push(item.error);
+    if (!bits.length && item.tool_content) {
+      bits.push(String(item.tool_content).split("\n").slice(0, 4).join("\n"));
+    }
+    body = bits.join(" · ");
+  }
+  if (body.length > 600) body = body.slice(0, 599) + "…";
+  return '<div class="activity-trace-item ev-' + escAttr(family) +
+    '" data-family="' + escAttr(family) + '" data-tool-kind="' + escAttr(kind) + '">' +
+    '<div class="activity-trace-head"><span class="activity-trace-family">' + esc(label) + '</span></div>' +
+    (body ? '<div class="activity-trace-body">' + esc(body) + '</div>' : '') +
+  '</div>';
+}
+
+function renderActivityTrace() {
+  var el = document.getElementById("activity-trace-preview");
+  if (!el) return;
+  updateTraceCounts();
+  var html = "";
+  if (!activityTraceSessionId) {
+    html = '<div class="activity-empty">Aucune session pour cet agent.</div>';
+  } else if (!activityTraceItems.length) {
+    html = '<div class="activity-empty">Aucun événement dans cette session.</div>';
+  } else {
+    html = activityTraceItems.map(renderActivityTraceItem).join("");
+  }
+  // Bilan des outils non sollicités (onglet Tools) : uniquement les types
+  // réellement sélectionnés. Aucun type sélectionné = rien du tout.
+  var selectedKinds = traceFilters.toolKinds || [];
+  if (activityTraceSessionId && (traceFilters.tab || "all") === "tools" && selectedKinds.length) {
+    var zeros = TRACE_TOOL_KINDS.filter(function (t) {
+      return selectedKinds.indexOf(t.key) >= 0 && !(traceToolKindCounts[t.key] > 0);
+    });
+    if (zeros.length) {
+      html += '<div class="trace-unsolicited">' +
+        '<div class="trace-unsolicited-title">Non sollicités</div>' +
+        zeros.map(function (t) {
+          return '<div class="trace-unsolicited-line" data-tool-empty="' + t.key + '">' +
+            '<span class="trace-unsolicited-tool">' + esc(t.label) + '</span>' +
+            '<span class="trace-unsolicited-msg">' +
+              esc(traceToolEmptyMessage(t.key, activitySelectedAgent)) +
+            '</span>' +
+          '</div>';
+        }).join("") +
+      '</div>';
+    }
+  }
+  el.innerHTML = html;
+  applyTraceFilters(el);
+}
+
+
+function openActivitySession(agentFile, sessionId) {
+  if (!sessionId) return;
+  if (!agentFile) agentFile = selectedChatAgent || "";
+  if (!agentFile) return;
+  pendingActivityOpen = sessionId;
+  if (!navigateTo("/agents/" + encodeURIComponent(agentFile), "chat", agentFile)) {
+    showView("chat");
+    history.pushState(null, "", "/agents/" + encodeURIComponent(agentFile));
+    lastPath = null;
+    showChat(agentFile);
+  }
+}
+
+function scheduleActivityRefresh() {
+  if (currentView !== "activity") return;
+  if (activityRefreshTimer !== null) clearTimeout(activityRefreshTimer);
+  activityRefreshTimer = setTimeout(function () {
+    activityRefreshTimer = null;
+    loadActivity();
+  }, 500);
+}
+
+function initActivityPage() {
+  var btn = document.getElementById("activity-refresh");
+  if (btn) btn.addEventListener("click", function () { loadActivity(); });
+  var period = document.getElementById("activity-period");
+  if (period) {
+    try {
+      var saved = sessionStorage.getItem("sayrhazi.activityPeriod");
+      if (saved === "today" || saved === "7d" || saved === "all") activityPeriod = saved;
+    } catch (e) { /* ignore */ }
+    period.value = activityPeriod;
+    period.addEventListener("change", function () {
+      activityPeriod = period.value || "all";
+      try { sessionStorage.setItem("sayrhazi.activityPeriod", activityPeriod); } catch (e) { /* ignore */ }
+      renderActivityRows(activityData.activeRows || []);
+      renderProjectActivityCharts();
+      renderActivityAgentPanel();
+      renderActivityHeatmap();
+    });
+  }
+  var csv = document.getElementById("activity-export-csv");
+  if (csv) csv.addEventListener("click", function () { activityExport("csv"); });
+  var jsonBtn = document.getElementById("activity-export-json");
+  if (jsonBtn) jsonBtn.addEventListener("click", function () { activityExport("json"); });
+}
+
 
 // === Indicateur circulaire d'usage du contexte (à côté du bouton Envoyer) ===
 // Format compact comme la TUI : 87000 -> "87.0K", 1.2M -> "1.2M".

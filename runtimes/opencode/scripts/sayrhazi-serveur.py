@@ -1003,6 +1003,7 @@ def get_chat_history(root: Path, agent_file: str) -> list:
                     "text": f"Session {title_s} ouverte (aucun message stocké).",
             "time": t,
             "created": time_created or time_updated,
+            "updated": time_updated or time_created,
             "session": session_id,
                     "title": title_s,
                     "default_title": _is_default_session_title(title_s),
@@ -1060,6 +1061,7 @@ def get_chat_history(root: Path, agent_file: str) -> list:
                 "text": text if text else "(message vide)",
             "time": t,
             "created": time_created or time_updated,
+            "updated": time_updated or time_created,
             "session": session_id,
                 "title": title_s,
                 "default_title": _is_default_session_title(title_s),
@@ -1082,6 +1084,27 @@ def _num(value) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def message_token_breakdown(payload) -> Optional[dict]:
+    """Répartition des tokens d'un message assistant (None si absente).
+
+    OpenCode stocke déjà input/output/reasoning/cache.read/cache.write dans
+    chaque message assistant : Sayrhazi ne fait que les relire.
+    """
+    if not isinstance(payload, dict):
+        return None
+    td = payload.get("tokens")
+    if not isinstance(td, dict):
+        return None
+    cache = td.get("cache") if isinstance(td.get("cache"), dict) else {}
+    return {
+        "input": _num(td.get("input")),
+        "output": _num(td.get("output")),
+        "reasoning": _num(td.get("reasoning")),
+        "cache_read": _num(cache.get("read")),
+        "cache_write": _num(cache.get("write")),
+    }
 
 
 def _parse_tool_data(data_json):
@@ -1577,7 +1600,7 @@ def _turn_duration_ms(assistant_messages, parent_id, user_created):
     return end - user_created
 
 
-def _part_to_item(payload, ctx, part_id=""):
+def _part_to_item(payload, ctx, part_id="", part_time=None):
     """Convertit un part OpenCode en item du tableau « items » d'un message.
 
     `ctx` est un dict mis à jour en place (créé par l'appelant pour chaque
@@ -1592,6 +1615,12 @@ def _part_to_item(payload, ctx, part_id=""):
     Retourne l'item créé (kind "reasoning"|"text"|"tool"), ou None quand le
     part ne produit pas d'item (step-start / step-finish).
     """
+    def _stamp(item):
+        """Horodate l'item avec le time_created de sa part (graphiques)."""
+        if part_time is not None and isinstance(item, dict):
+            item["time"] = part_time
+        return item
+
     ptype = str(payload.get("type") or "")
     ptext = str(payload.get("text") or "")
 
@@ -1640,7 +1669,7 @@ def _part_to_item(payload, ctx, part_id=""):
         }
         item["part_id"] = part_id
         ctx["items"].append(item)
-        return item
+        return _stamp(item)
 
     if ptype in ("step-start", "step-finish"):
         return None
@@ -1662,14 +1691,14 @@ def _part_to_item(payload, ctx, part_id=""):
         }
         item["part_id"] = part_id
         ctx["items"].append(item)
-        return item
+        return _stamp(item)
 
     if ptype == "text" and ptext:
         item = {"kind": "text", "text": ptext}
         item["part_id"] = part_id
         ctx["items"].append(item)
         ctx["text_parts"].append(ptext)
-        return item
+        return _stamp(item)
 
     if ptype in ("tool", "file"):
         tool_name = str(payload.get("tool") or ptype.upper())
@@ -1857,7 +1886,7 @@ def _part_to_item(payload, ctx, part_id=""):
         tool_item["part_id"] = part_id
         ctx["items"].append(tool_item)
         ctx["tools_list"].append(tool_item)
-        return tool_item
+        return _stamp(tool_item)
 
     return None
 
@@ -2005,7 +2034,7 @@ def _translate_opencode_event(event, session_id):
         ctx = {"items": [], "tools_list": [],
                "raw_parts": [], "text_parts": [],
                "part_starts": [], "part_ends": []}
-        item = _part_to_item(part, ctx, part_id)
+        item = _part_to_item(part, ctx, part_id, props.get("time"))
         if item is None:
             return None
         return {
@@ -2038,6 +2067,110 @@ def _build_unified_diff(file_path: str, old_string: str, new_string: str) -> str
         lineterm="",
     ))
     return "\n".join(diff)
+
+
+def select_message_page(db, session_id: str, turns: int = 0, before: int = 0):
+    """Page de messages d'une session, par tours complets.
+
+    Un tour commence a un message utilisateur. `turns` > 0 limite la page aux
+    `turns` derniers tours avant le curseur `before` (rowid exclusif) ; 0 charge
+    tout. Retourne (rows, has_more, next_before, total, seq_base) ou `rows` est
+    une liste de (id, data, time_created, rowid) en ordre chronologique.
+    """
+    cur = db.cursor()
+    cur.execute("SELECT COUNT(*) FROM message WHERE session_id = ?", (session_id,))
+    total = int((cur.fetchone() or [0])[0] or 0)
+    start = 0
+    has_more = False
+    if turns and turns > 0:
+        sql = ("SELECT rowid FROM message WHERE session_id = ?"
+               " AND json_extract(data, '$.role') = 'user'")
+        args = [session_id]
+        if before:
+            sql += " AND rowid < ?"
+            args.append(int(before))
+        sql += " ORDER BY rowid DESC LIMIT ?"
+        args.append(int(turns))
+        try:
+            ids = [int(row[0]) for row in cur.execute(sql, args).fetchall()]
+        except Exception:
+            ids = []
+        if ids:
+            start = min(ids)
+            # Moins de `turns` tours disponibles : on prend tout le debut.
+            if len(ids) < int(turns):
+                start = 0
+            else:
+                cur.execute(
+                    "SELECT 1 FROM message WHERE session_id = ? AND rowid < ? LIMIT 1",
+                    (session_id, start))
+                has_more = cur.fetchone() is not None
+
+    sql = "SELECT id, data, time_created, rowid FROM message WHERE session_id = ?"
+    args = [session_id]
+    if start:
+        sql += " AND rowid >= ?"
+        args.append(start)
+    if before:
+        sql += " AND rowid < ?"
+        args.append(int(before))
+    sql += " ORDER BY rowid ASC"
+    rows = cur.execute(sql, args).fetchall()
+
+    seq_base = 0
+    if start:
+        cur.execute("SELECT COUNT(*) FROM message WHERE session_id = ? AND rowid < ?",
+                    (session_id, start))
+        seq_base = int((cur.fetchone() or [0])[0] or 0)
+    next_before = start if has_more else None
+    return rows, has_more, next_before, total, seq_base
+
+
+def project_activity_counts(db, directory: str):
+    """(sessions, messages) du projet, filtrés par répertoire OpenCode."""
+    directory = str(directory or "").replace("\\", "/")
+    cur = db.cursor()
+    cur.execute("SELECT COUNT(*) FROM session WHERE directory = ?", (directory,))
+    sessions = int((cur.fetchone() or [0])[0] or 0)
+    cur.execute(
+        "SELECT COUNT(*) FROM message WHERE session_id IN"
+        " (SELECT id FROM session WHERE directory = ?)",
+        (directory,))
+    messages = int((cur.fetchone() or [0])[0] or 0)
+    return sessions, messages
+
+
+def session_hourly_activity(db, session_id: str) -> list:
+    """[[heure_ms, nombre_de_parts], …] sur toute la session.
+
+    Agrégé en SQL : le graphique d'activité reste exact même quand la
+    discussion est paginée et que les vieux messages ne sont pas chargés.
+    """
+    cur = db.cursor()
+    cur.execute(
+        "SELECT (time_created / 3600000) * 3600000 AS h, COUNT(*)"
+        " FROM part WHERE session_id = ? GROUP BY h ORDER BY h",
+        (session_id,))
+    return [[int(h or 0), int(n or 0)] for h, n in cur.fetchall()]
+
+
+def session_token_totals(db, session_id: str) -> Optional[dict]:
+    """Somme de la répartition de tokens de tous les messages de la session.
+
+    None si aucun message ne porte de métrique de tokens.
+    """
+    cur = db.cursor()
+    total = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
+    seen = False
+    cur.execute("SELECT data FROM message WHERE session_id = ?", (session_id,))
+    for (data_json,) in cur.fetchall():
+        breakdown = message_token_breakdown(_parse_tool_data(data_json) if data_json else {})
+        if not breakdown:
+            continue
+        seen = True
+        for key in total:
+            total[key] += int(breakdown.get(key) or 0)
+    return total if seen else None
 
 
 # Instance unique du moteur, partagée avec le handler HTTP et le signal handler.
@@ -2127,7 +2260,7 @@ class ServerHandler(_mod.Handler):
         if self.path.startswith("/api/chat/session/"):
             parts = self.path.split("/")
             # parts = ['', 'api', 'chat', 'session', session_id, 'messages']
-            if len(parts) >= 6 and parts[5] == "messages":
+            if len(parts) >= 6 and parts[5].split("?")[0] == "messages":
                 session_id = parts[4]
                 self._handle_chat_session_messages(session_id)
                 return
@@ -2158,6 +2291,9 @@ class ServerHandler(_mod.Handler):
         if self.path == "/api/chat/session-status":
             self._handle_chat_session_status()
             return
+        if self.path == "/api/chat/activity-stats":
+            self._handle_chat_activity_stats()
+            return
         if self.path == "/api/chat/event":
             self._handle_chat_event()
             return
@@ -2172,7 +2308,7 @@ class ServerHandler(_mod.Handler):
         if self.path == "/":
             self._send_redirect("/dashboard")
             return
-        if self.path in ("/dashboard", "/chat") or self.path.startswith("/agents/") or self.path.startswith("/chat/"):
+        if self.path in ("/dashboard", "/chat", "/activity") or self.path.startswith("/agents/") or self.path.startswith("/chat/"):
             self._send_index_with_root()
             return
         if self.path == "/index.html":
@@ -2209,6 +2345,9 @@ class ServerHandler(_mod.Handler):
             return
         if self.path == "/hljs.bundle.js":
             self._send_file(STATIC_DIR / "hljs.bundle.js", "application/javascript")
+            return
+        if self.path == "/chart.umd.min.js":
+            self._send_file(STATIC_DIR / "chart.umd.min.js", "application/javascript")
             return
         super().do_GET()
 
@@ -2294,9 +2433,18 @@ class ServerHandler(_mod.Handler):
             self._send_json({"ok": False, "message": "watcher déjà arrêté"}, status=409)
 
     def _handle_chat_agents(self) -> None:
-        """GET /api/chat/agents : liste des agents disponibles pour le chat."""
+        """GET /api/chat/agents : liste des agents disponibles pour le chat.
+
+        Les rôles legacy `frontend`/`backend` pointent vers les mêmes fichiers
+        qu'Ali/Bamse : on ne garde qu'une entrée par agent (la première, le
+        rôle canonique).
+        """
         agents = []
+        seen = set()
         for role, agent_file in ROLE_AGENT_FILE_WW.items():
+            if agent_file in seen:
+                continue
+            seen.add(agent_file)
             agents.append({
                 "agent_file": agent_file,
                 "role": role,
@@ -2892,6 +3040,29 @@ class ServerHandler(_mod.Handler):
             return
         self._send_json({"ok": True, "statuses": result})
 
+    def _handle_chat_activity_stats(self) -> None:
+        """GET /api/chat/activity-stats - compteurs du projet courant.
+
+        Une seule requête agrégée (sessions et messages) bornée au répertoire
+        du projet : la page Activité n'a pas à charger chaque session pour
+        compter les messages.
+        """
+        try:
+            import sqlite3
+            db_path = opencode_db_path()
+            if not db_path:
+                self._send_json({"ok": False, "message": "base OpenCode introuvable"}, status=503)
+                return
+            db = sqlite3.connect("file:" + str(db_path) + "?mode=ro", uri=True, timeout=5)
+            try:
+                sessions, messages = project_activity_counts(db, str(ServerHandler.project_root or ""))
+            finally:
+                db.close()
+        except Exception as exc:
+            self._send_json({"ok": False, "message": str(exc)}, status=500)
+            return
+        self._send_json({"ok": True, "sessions": sessions, "messages": messages})
+
     def _handle_chat_find_file(self) -> None:
         """GET /api/chat/find-file?query=<q>&type=file|directory&limit=<n> - autocomplétion @.
 
@@ -3089,11 +3260,26 @@ class ServerHandler(_mod.Handler):
                         status=sc if sc else 500)
 
     def _handle_chat_session_messages(self, session_id: str) -> None:
-        """GET /api/chat/session/:id/messages - tous les messages d'une session.
+        """GET /api/chat/session/:id/messages - messages d'une session.
 
-        Le contenu textuel est stocke dans la table `part` (type text/reasoning),
-        pas dans `message.data` qui ne porte que les metriques.
+        Pagination optionnelle par tours complets :
+        `?turns=N&before=<rowid>` (curseur = plus ancien message deja charge,
+        exclu). Sans `turns`, tout l'historique est renvoye comme avant.
+        Le contenu textuel est stocke dans la table `part` (type
+        text/reasoning), pas dans `message.data` qui ne porte que les
+        metriques.
         """
+        import urllib.parse
+        params = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+
+        def _int_param(name: str) -> int:
+            try:
+                return max(0, int((params.get(name) or ["0"])[0] or 0))
+            except (TypeError, ValueError):
+                return 0
+
+        turns = _int_param("turns")
+        before = _int_param("before")
         try:
             import sqlite3
             db_path = opencode_db_path()
@@ -3103,13 +3289,14 @@ class ServerHandler(_mod.Handler):
             db = sqlite3.connect("file:" + str(db_path) + "?mode=ro", uri=True, timeout=5)
             try:
                 cur = db.cursor()
-                # Messages de la session, ordonnes par rowid (ordre d'insertion SQLite,
-                # plus fiable que time_created pour l'ordre chronologique reel d'affichage).
-                cur.execute(
-                    "SELECT id, data, time_created, rowid FROM message"
-                    " WHERE session_id = ? ORDER BY rowid ASC",
-                    (session_id,))
-                msg_rows = cur.fetchall()
+                # Page de messages (tours complets) : rowid est l'ordre
+                # d'insertion SQLite, plus fiable que time_created.
+                msg_rows, has_more, next_before, total, seq_base = select_message_page(
+                    db, session_id, turns, before)
+                # Agrégats sur toute la session (indépendants de la page) :
+                # activité horaire et répartition des tokens.
+                hourly = session_hourly_activity(db, session_id)
+                tokens_total = session_token_totals(db, session_id)
                 messages_meta = {}
                 for msg_id, data_json, mtime, mrowid in msg_rows:
                     payload = _parse_tool_data(data_json) if data_json else {}
@@ -3120,12 +3307,17 @@ class ServerHandler(_mod.Handler):
                         "rowid": mrowid,
                     }
 
-                # Tous les parts de la session, indexes par message_id
-                cur.execute(
-                    "SELECT id, message_id, data, time_created, rowid FROM part"
-                    " WHERE session_id = ?",
-                    (session_id,))
-                part_rows = cur.fetchall()
+                # Parts des seuls messages de la page, indexes par message_id.
+                part_rows = []
+                page_ids = [str(row[0]) for row in msg_rows]
+                for i in range(0, len(page_ids), 400):
+                    chunk = page_ids[i:i + 400]
+                    marks = ",".join("?" for _ in chunk)
+                    cur.execute(
+                        "SELECT id, message_id, data, time_created, rowid FROM part"
+                        " WHERE session_id = ? AND message_id IN (" + marks + ")",
+                        [session_id] + chunk)
+                    part_rows.extend(cur.fetchall())
             finally:
                 db.close()
         except Exception as exc:
@@ -3141,7 +3333,7 @@ class ServerHandler(_mod.Handler):
 
         messages = []
         synthetic_candidates = []
-        seq = 0
+        seq = seq_base
         for msg_id, data_json, mtime, mrowid in msg_rows:
             meta = messages_meta.get(msg_id, {})
             role = str(meta.get("role") or "system")
@@ -3169,7 +3361,7 @@ class ServerHandler(_mod.Handler):
             }
             for pdata_json, pmtime, prowid, part_id in parts_by_msg.get(msg_id, []):
                 payload = _parse_tool_data(pdata_json) if pdata_json else {}
-                _part_to_item(payload, ctx, part_id)
+                _part_to_item(payload, ctx, part_id, pmtime)
             items = ctx["items"]
             # Les RetryParts ne sont pas rendues inline : le bandeau
             # transitoire et le bandeau rouge définitif portent l'information
@@ -3265,6 +3457,8 @@ class ServerHandler(_mod.Handler):
                 # Erreur définitive du tour (assistant) : l'interface en déduit
                 # le bandeau rouge « Upstream request failed » au rechargement.
                 "error": assistant_error,
+                # Répartition native des tokens (graphiques), sans nouvelle base.
+                "tokens_breakdown": message_token_breakdown(msg_payload),
             })
 
         # Selection du footer agent : reproduction exacte de ko()/To()/Mo() d'OpenCode.
@@ -3297,7 +3491,10 @@ class ServerHandler(_mod.Handler):
             msg.pop("raw_role", None)
             msg.pop("_msg_id", None)
 
-        self._send_json({"ok": True, "session": session_id, "messages": messages})
+        self._send_json({"ok": True, "session": session_id, "messages": messages,
+                         "has_more": has_more, "next_before": next_before,
+                         "total": total, "turns": turns,
+                         "hourly": hourly, "tokens_breakdown_total": tokens_total})
 
     def _handle_chat_session_post(self) -> None:
         """POST /api/chat/session/:id/message - envoyer un message dans une session.

@@ -3119,6 +3119,8 @@ class TestChatSessionApi(unittest.TestCase):
             r"^class OpenCodeServer:.*?(?=\n^class |\n^def |\Z)",
             r"^def _is_default_session_title\(.*?(?=\n^def |\n^class |\Z)",
             r"^def _opencode_instance_base\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def select_message_page\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def project_activity_counts\(.*?(?=\n^def |\n^class |\Z)",
         ]
         for pattern in patterns:
             match = _re.search(pattern, source, _re.S | _re.M)
@@ -3162,6 +3164,47 @@ class TestChatSessionApi(unittest.TestCase):
         base, directory = self.ns["_opencode_instance_base"]()
         self.assertEqual(base, "http://127.0.0.1:4096")
         self.assertEqual(directory, "")
+
+    def test_pagination_des_messages_par_tours(self):
+        """Une page contient des tours complets et un curseur stable."""
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE message (id text primary key, session_id text,"
+                   " data text, time_created integer)")
+        roles = ["user", "assistant", "user", "assistant", "user", "assistant"]
+        for i, role in enumerate(roles, start=1):
+            db.execute("INSERT INTO message VALUES (?,?,?,?)",
+                       (f"m{i}", "s1", json.dumps({"role": role}), i))
+        db.execute("INSERT INTO message VALUES ('m7','s1',?,7)",
+                   (json.dumps({"role": "assistant"}),))
+        db.commit()
+        page, has_more, next_before, total, seq_base = self.ns["select_message_page"](db, "s1", 2, 0)
+        self.assertEqual(total, 7)
+        self.assertTrue(has_more)
+        self.assertEqual([r[0] for r in page], ["m3", "m4", "m5", "m6", "m7"])
+        self.assertEqual(next_before, 3)
+        self.assertEqual(seq_base, 2)
+        page2, has_more2, next2, _, seq2 = self.ns["select_message_page"](db, "s1", 2, next_before)
+        self.assertEqual([r[0] for r in page2], ["m1", "m2"])
+        self.assertFalse(has_more2)
+        self.assertIsNone(next2)
+        self.assertEqual(seq2, 0)
+        tout, more, _, _, _ = self.ns["select_message_page"](db, "s1", 0, 0)
+        self.assertEqual(len(tout), 7)
+        self.assertFalse(more)
+
+    def test_compteurs_du_projet(self):
+        """Sessions et messages sont comptés pour le seul projet demandé."""
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE session (id text primary key, directory text)")
+        db.execute("CREATE TABLE message (id text primary key, session_id text)")
+        db.executemany("INSERT INTO session VALUES (?,?)",
+                       [("s1", "C:/p"), ("s2", "C:/p"), ("s3", "C:/autre")])
+        db.executemany("INSERT INTO message VALUES (?,?)",
+                       [("m1", "s1"), ("m2", "s1"), ("m3", "s2"), ("m4", "s3")])
+        db.commit()
+        self.assertEqual(self.ns["project_activity_counts"](db, "C:\\p"), (2, 3))
 
     def test_creation_sans_titre_pour_le_renommage_natif(self):
         """La session est creee par OpenCode, sans titre : l'agent natif
@@ -3538,17 +3581,23 @@ class TestPartConversion(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        import ast as _ast
         import json as _json
         import re as _re
 
         srv = ROOT / "runtimes" / "opencode" / "scripts" / "sayrhazi-serveur.py"
         source = srv.read_text(encoding="utf-8")
-        ns = {"json": _json, "re": _re, "os": os, "Path": Path,
+        ns = {"json": _json, "re": _re, "ast": _ast, "os": os, "Path": Path,
               "__name__": "sayrhazi_serveur_test"}
         patterns = [
             r"^def _format_ms\(.*?(?=\n^def |\n^class |\Z)",
             r"^def _format_duration\(.*?(?=\n^def |\n^class |\Z)",
             r"^def _part_to_item\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def _num\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def message_token_breakdown\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def _parse_tool_data\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def session_hourly_activity\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def session_token_totals\(.*?(?=\n^def |\n^class |\Z)",
         ]
         for pattern in patterns:
             match = _re.search(pattern, source, _re.S | _re.M)
@@ -3597,6 +3646,53 @@ class TestPartConversion(unittest.TestCase):
         self.assertEqual(item["text"], "")
         self.assertTrue(item["opaque"])
         self.assertEqual(item["duration"], "800ms")
+
+    def test_horodatage_de_la_part(self):
+        """L'item porte le time_created de sa part (activité par minute)."""
+        item = self.ns["_part_to_item"](
+            {"type": "text", "text": "x"}, self._ctx(), "prt_t", 123456)
+        self.assertEqual(item["time"], 123456)
+
+    def test_repartition_des_tokens(self):
+        """input/output/reasoning/cache relus depuis le message assistant."""
+        got = self.ns["message_token_breakdown"](
+            {"tokens": {"input": 10, "output": 5, "reasoning": 2,
+                        "cache": {"read": 7, "write": 3}}})
+        self.assertEqual(got, {"input": 10, "output": 5, "reasoning": 2,
+                               "cache_read": 7, "cache_write": 3})
+        self.assertIsNone(self.ns["message_token_breakdown"]({}))
+
+    def test_activite_horaire_toute_la_session(self):
+        """L'activité horaire est agrégée en SQL, hors pagination."""
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE part (session_id text, time_created integer)")
+        db.executemany("INSERT INTO part VALUES (?,?)", [
+            ("s1", 3600000 + 10), ("s1", 3600000 + 20),
+            ("s1", 7200000 + 30), ("s2", 3600000 + 40),
+        ])
+        self.assertEqual(self.ns["session_hourly_activity"](db, "s1"),
+                         [[3600000, 2], [7200000, 1]])
+
+    def test_tokens_totaux_toute_la_session(self):
+        """La répartition des tokens couvre tous les messages de la session."""
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE message (session_id text, data text)")
+        db.executemany("INSERT INTO message VALUES (?,?)", [
+            ("s1", json.dumps({"role": "assistant", "tokens": {
+                "input": 10, "output": 5, "reasoning": 1,
+                "cache": {"read": 7, "write": 3}}})),
+            ("s1", json.dumps({"role": "assistant", "tokens": {
+                "input": 2, "output": 1, "reasoning": 0,
+                "cache": {"read": 4, "write": 0}}})),
+            ("s2", json.dumps({"role": "assistant", "tokens": {"input": 99}})),
+        ])
+        self.assertEqual(self.ns["session_token_totals"](db, "s1"),
+                         {"input": 12, "output": 6, "reasoning": 1,
+                          "cache_read": 11, "cache_write": 3})
+        db.execute("DELETE FROM message")
+        self.assertIsNone(self.ns["session_token_totals"](db, "s1"))
 
 
 class TestChatFrontEnd(unittest.TestCase):
