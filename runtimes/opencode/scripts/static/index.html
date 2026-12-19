@@ -15,6 +15,7 @@
     <h3>Tableau de bord</h3>
     <ul class="nav-list">
       <li><a href="#" data-view="dashboard" class="active">Vue d'ensemble</a></li>
+      <li><a href="#" data-view="activity">Activité</a></li>
     </ul>
     <h3>Agents</h3>
     <ul class="nav-list" id="agent-list">
@@ -226,11 +227,131 @@
       </main>
     </div>
   </section>
+
+  <!-- Vue Activité : sessions actives et métriques par agent (projet courant) -->
+  <section id="view-activity" class="view hidden">
+    <div class="activity-header">
+      <div class="activity-heading">
+        <h2>Activité</h2>
+        <p class="activity-root" id="activity-root">-</p>
+      </div>
+      <div class="activity-actions">
+        <select id="activity-period" class="activity-period" aria-label="Période de l'activité par agent" title="Période de l'activité par agent">
+          <option value="all">Tout</option>
+          <option value="7d">7 jours</option>
+          <option value="today">Aujourd'hui</option>
+        </select>
+        <button type="button" id="activity-export-csv" class="btn btn-small">CSV</button>
+        <button type="button" id="activity-export-json" class="btn btn-small">JSON</button>
+        <button type="button" id="activity-refresh" class="btn">Rafraîchir</button>
+      </div>
+    </div>
+    <div class="activity-summary">
+      <div class="activity-card">
+        <span class="activity-card-value" id="activity-active-count">0</span>
+        <span class="activity-card-label" id="activity-active-label">sessions du projet</span>
+      </div>
+      <div class="activity-card">
+        <span class="activity-card-value" id="activity-message-count">0</span>
+        <span class="activity-card-label">messages</span>
+      </div>
+      <div class="activity-card">
+        <span class="activity-card-value" id="activity-cost-total">$0.00</span>
+        <span class="activity-card-label">coût du projet</span>
+      </div>
+    </div>
+    <div class="activity-two-col">
+      <div class="activity-pane">
+        <h3 class="activity-section-title">Sessions actives</h3>
+        <div class="activity-list" id="activity-active-list"></div>
+      </div>
+      <div class="activity-pane">
+        <h3 class="activity-section-title">Demandes en attente</h3>
+        <div class="activity-list" id="activity-pending-list"></div>
+      </div>
+    </div>
+
+    <h3 class="activity-section-title">Graphiques du projet</h3>
+    <div class="activity-charts" id="activity-project-charts">
+      <div class="activity-chart">
+        <h4>Coût par agent</h4>
+        <div class="activity-chart-box"><canvas id="chart-cost-agent"></canvas></div>
+      </div>
+      <div class="activity-chart">
+        <h4>Sessions par agent</h4>
+        <div class="activity-chart-box"><canvas id="chart-sessions-agent"></canvas></div>
+      </div>
+      <div class="activity-chart">
+        <h4>Tokens par agent</h4>
+        <div class="activity-chart-box"><canvas id="chart-tokens-agent"></canvas></div>
+      </div>
+      <div class="activity-chart">
+        <h4>Répartition des sessions</h4>
+        <div class="activity-chart-box"><canvas id="chart-sessions-share"></canvas></div>
+      </div>
+    </div>
+
+    <h3 class="activity-section-title">Activité par agent</h3>
+    <div class="activity-agent-strip" id="activity-agent-cards" role="tablist" aria-label="Agents"></div>
+    <div class="activity-agent-panel" id="activity-agent-panel">
+      <div class="activity-agent-head">
+        <span class="activity-agent-title" id="activity-agent-title">-</span>
+        <span class="activity-agent-meta" id="activity-agent-meta"></span>
+      </div>
+      <div class="activity-kpis" id="activity-agent-kpis"></div>
+      <div class="activity-charts activity-charts--agent" id="activity-agent-charts">
+        <div class="activity-chart">
+          <h4>Outils par famille</h4>
+          <div class="activity-chart-box"><canvas id="chart-agent-tools"></canvas></div>
+        </div>
+        <div class="activity-chart">
+          <h4>Top outils</h4>
+          <div class="activity-chart-box"><canvas id="chart-agent-top-tools"></canvas></div>
+        </div>
+        <div class="activity-chart">
+          <h4>Tokens par type (session)</h4>
+          <div class="activity-chart-box">
+            <canvas id="chart-agent-tokens-type"></canvas>
+            <p class="activity-chart-note" id="chart-agent-tokens-type-note" hidden>Répartition indisponible : redémarre le serveur Sayrhazi.</p>
+          </div>
+        </div>
+      </div>
+      <div class="activity-columns">
+        <div class="activity-column">
+          <h4 class="activity-subsection">Sessions de l'agent</h4>
+          <div class="activity-list" id="activity-agent-sessions"></div>
+        </div>
+        <div class="activity-column">
+          <h4 class="activity-subsection">Aperçu de trace</h4>
+          <div class="trace-filters" id="trace-filters" hidden>
+            <div class="trace-filter-chips" id="trace-filter-chips" role="group" aria-label="Filtrer les événements"></div>
+            <div class="trace-filter-tools" id="trace-filter-tools" role="group" aria-label="Filtrer les outils" hidden></div>
+            <div class="trace-filter-extra">
+              <input type="search" id="trace-filter-search" class="trace-filter-search" placeholder="Filtrer la trace…" autocomplete="off" aria-label="Rechercher dans la trace" />
+              <label class="trace-filter-hide"><input type="checkbox" id="trace-filter-hide-results" /> Masquer les résultats</label>
+            </div>
+          </div>
+          <div class="activity-trace" id="activity-trace-preview"></div>
+        </div>
+      </div>
+      <div class="activity-bottom-row">
+        <div class="activity-bottom-col">
+          <h3 class="activity-section-title">Sessions créées par jour</h3>
+          <div class="activity-heatmap" id="activity-heatmap"></div>
+        </div>
+        <div class="activity-chart activity-chart--minute" id="chart-agent-activity-wrap">
+          <h4>Activité par heure (session)</h4>
+          <div class="activity-chart-box"><canvas id="chart-agent-activity"></canvas></div>
+        </div>
+      </div>
+    </div>
+  </section>
 </div>
 
 <script src="/marked.min.js"></script>
 <script src="/purify.min.js"></script>
 <script src="/hljs.bundle.js"></script>
+<script src="/chart.umd.min.js"></script>
 <script src="/sayrhazi-server.js"></script>
 </body>
 </html>

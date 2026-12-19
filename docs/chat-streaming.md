@@ -20,8 +20,22 @@ suppositions.
 | Suivre le cycle de vie des discussions | fait | proxy SSE `GET /api/chat/session/event` → `GET /event?directory=…` |
 | Indicateur « l'agent est en cours de réponse » | fait | événement `session.idle` + rafraîchissement de la discussion |
 | **Affichage token par token** | **fait** | `GET /api/chat/stream?session_id=…` : le backend relie `/event?directory=…`, filtre par session, traduit chaque `message.part.updated` en événement `{kind:"part", messageID, partID, item}` via `part_to_item` et le front-end remplit le bloc agent en place. `session.idle` déclenche le rechargement complet (pied natif, durée de tour). |
+| **Ouverture d'une longue discussion** | **fait** | `GET /api/chat/session/:id/messages?turns=N&before=<rowid>` : 4 tours complets par page, ligne « Afficher les anciens messages » pour charger les pages précédentes, position de lecture conservée. En revert, chargement complet. |
 
 > Implémenté le 2026-11-12. Le flux `/api/chat/stream` est techniquement identique à celui de la TUI (même source `/event`), la différence porte sur le format émis : Sayrhazi traduit les événements en un format interne stable, pas en événements natifs bruts.
+
+## Pagination de la discussion
+
+L'ouverture d'une session ne lit plus tout le fil : `GET
+/api/chat/session/:id/messages?turns=4` renvoie les 4 derniers tours complets
+(un tour commence à un message utilisateur), avec `has_more`, `next_before` et
+`total`. Le curseur `before` est le plus ancien message déjà chargé (exclu) ;
+chaque page ne lit les `part` que de ses messages et calcule une séquence
+globale. La ligne « ------- Afficher les anciens messages (N restants) -------
+» charge la page précédente en tête, en conservant la position de lecture.
+
+Une session en revert garde le chargement complet : la frontière et les
+messages masqués doivent être connus avant de réécrire la saisie.
 
 Réponse à un message aujourd'hui : le message part en asynchrone
 (`prompt_async`), l'indicateur s'affiche, puis la discussion est **rechargée

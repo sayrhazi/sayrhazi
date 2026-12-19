@@ -1,6 +1,14 @@
-## Unreleased
+## 0.20.0 - 2026-12-19
 
-- Services : `stop_service` attend la libération effective du port avant de rendre la main et le test de cycle complet tolère le délai de fermeture du noyau - corrige l'échec intermittent `port_busy` sous Ubuntu en CI, alors que le processus était bien arrêté.
+- Services : `stop_service` attend la libération effective du port avant de rendre la main - corrige l'échec intermittent `port_busy` sous Ubuntu en CI.
+- Chat : familles d'événements (`data-family`, classes `ev-*`), code inline rendu sans balise `code` (même en streaming : le rôle `assistant` est traité comme `agent`) et styles Markdown alignés sur la TUI.
+- Chat : ouverture d'une discussion paginée par tours complets (`?turns=N&before=<rowid>`, avec `has_more`/`next_before`/`total`), chargement des anciens messages avec spinner en conservant la position de lecture ; le mode revert charge la discussion en entier.
+- Activité : nouvelle page `/activity` bornée au projet - sessions actives (état, outil courant, durée, contexte, demandes en attente, sous-agents) avec alertes, demandes en attente cliquables, cartes par agent et panneau de détail (KPI, sessions de l'agent, aperçu de trace). Le chat et sa barre latérale restent inchangés.
+- Activité : filtres de trace en onglets (`Tout`, `Thinking`, `Tools`, `Errors`, `Requests`, `Text`) et menu d'outils flottant à sélection indépendante (`Bash`, `Edit`, `Read`, `MCP`, `Browser`, `Task`, `Web`, `Plan`, `Autres`), avec un message dédié quand un outil sélectionné n'a rien produit ; filtres mémorisés par agent, sans jamais interrompre le flux.
+- Activité : graphiques Chart.js locaux (coût, sessions, tokens et outils par agent, top outils, activité horaire, tokens par type), heatmap des sessions créées sur 14 jours, sélecteur de période (`Tout`/`7 jours`/`Aujourd'hui`) et export CSV/JSON.
+- Activité : agrégats horaires et de tokens calculés sur toute la session côté serveur (sans nouvelle base de données), rafraîchissement atomique de l'aperçu, tri des sessions comme dans le chat et sélection de la session inspectée ; les colonnes « Sessions de l'agent » et « Aperçu de trace » ont une hauteur fixe et le bloc heatmap/courbe des largeurs égales.
+- Activité : demandes en attente et alertes par session (inactivité, retry, erreur, contexte), « Sessions actives » et « Demandes en attente » côte à côte, vague liquide animée sur les agents actifs (désactivée si `prefers-reduced-motion`).
+- Navigation : une seule entrée active à la fois (chat, activité, vue d'ensemble).
 
 ## 0.19.1 - 2026-12-16
 

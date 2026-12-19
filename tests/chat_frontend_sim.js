@@ -175,6 +175,25 @@ usageRingFgEl.classList.add("chat-usage-ring-fg");
 const btnWatcherStartEl = makeEl("button");
 const btnWatcherStopEl = makeEl("button");
 const watcherControlStatusEl = makeEl("span");
+const activityRootEl = makeEl("p");
+const activityActiveCountEl = makeEl("span");
+const activityPendingCountEl = makeEl("span");
+const activityMessageCountEl = makeEl("span");
+const activityListEl = makeEl("div");
+const activityRefreshEl = makeEl("button");
+const activityAgentCardsEl = makeEl("div");
+const activityAgentTitleEl = makeEl("span");
+const activityAgentMetaEl = makeEl("span");
+const activityAgentKpisEl = makeEl("div");
+const activityAgentSessionsEl = makeEl("div");
+const activityTracePreviewEl = makeEl("div");
+const activityPendingListEl = makeEl("div");
+const activityHeatmapEl = makeEl("div");
+const traceFiltersEl = makeEl("div");
+const traceFilterChipsEl = makeEl("div");
+const traceFilterToolsEl = makeEl("div");
+const traceFilterSearchEl = makeEl("input");
+const traceFilterHideEl = makeEl("input");
 usageRingEl.querySelector = (sel) => sel === ".chat-usage-ring-fg" ? usageRingFgEl : null;
 const elements = {
   "chat-session-list": listEl,
@@ -206,6 +225,25 @@ const elements = {
   "btn-watcher-start": btnWatcherStartEl,
   "btn-watcher-stop": btnWatcherStopEl,
   "watcher-control-status": watcherControlStatusEl,
+  "activity-root": activityRootEl,
+  "activity-active-count": activityActiveCountEl,
+  "activity-pending-count": activityPendingCountEl,
+  "activity-message-count": activityMessageCountEl,
+  "activity-active-list": activityListEl,
+  "activity-refresh": activityRefreshEl,
+  "activity-agent-cards": activityAgentCardsEl,
+  "activity-agent-title": activityAgentTitleEl,
+  "activity-agent-meta": activityAgentMetaEl,
+  "activity-agent-kpis": activityAgentKpisEl,
+  "activity-agent-sessions": activityAgentSessionsEl,
+  "activity-trace-preview": activityTracePreviewEl,
+  "activity-pending-list": activityPendingListEl,
+  "activity-heatmap": activityHeatmapEl,
+  "trace-filters": traceFiltersEl,
+  "trace-filter-chips": traceFilterChipsEl,
+  "trace-filter-tools": traceFilterToolsEl,
+  "trace-filter-search": traceFilterSearchEl,
+  "trace-filter-hide-results": traceFilterHideEl,
   // Floating model tooltip : créé à la volée par ensureFloatTooltip()
   // (via document.body.appendChild), reconnue via id.
   // Not registered here (the mock document tree tracks them through createElement)
@@ -242,10 +280,13 @@ function opencodeApplyRevertCommit() {
 }
 
 const mockEventSources = [];
+const createdEls = [];
 const ctx = {
   document: {
     addEventListener() {},
-    getElementById: (id) => elements[id] || null,
+    getElementById: (id) => elements[id]
+      || createdEls.filter((el) => el.id === id).slice(-1)[0]
+      || null,
     querySelector: () => null,
     querySelectorAll: (sel) => {
       // Sélecteur simple « .a.b.c… » : tous les tokens doivent être présents.
@@ -255,7 +296,11 @@ const ctx = {
       const matches = (c) => c.classList && tokens.every((t) => c.classList.contains(t));
       return collectTree(convEl, matches);
     },
-    createElement: (t) => makeEl(t),
+    createElement: (t) => {
+      const el = makeEl(t);
+      createdEls.push(el);
+      return el;
+    },
     createDocumentFragment: () => makeEl("#fragment"),
     body: makeEl("body"),
     title: "",
@@ -1455,6 +1500,503 @@ function resetChatState() {
   check("heure 24h midi", ctx.formatClock(new Date(2026, 0, 1, 12, 0)), "12:00");
   check("heure 24h soir", ctx.formatClock(new Date(2026, 0, 1, 22, 0)), "22:00");
   check("heure 24h nuit", ctx.formatClock(new Date(2026, 0, 1, 19, 30)), "19:30");
+
+  // 33. Familles d'evenements (A) : une seule famille par item, portee par le
+  // wrapper (donc identique en direct et au rechargement).
+  const familyOf = (item) => vm.runInContext("eventFamily(" + JSON.stringify(item) + ")", ctx);
+  check("famille raisonnement", familyOf({ kind: "reasoning" }), "thinking");
+  check("famille outil en cours", familyOf({ kind: "tool", tool: "bash", state: "running" }), "tool");
+  check("famille resultat", familyOf({ kind: "tool", tool: "bash", state: "completed" }), "result");
+  check("famille erreur", familyOf({ kind: "tool", tool: "bash", state: "error", error: "x" }), "error");
+  check("famille question en attente", familyOf({ kind: "tool", tool: "question", state: "running" }), "request");
+  check("famille retry", familyOf({ kind: "retry" }), "retry");
+  check("famille texte", familyOf({ kind: "text" }), "text");
+
+  const reasoningHtml = ctx.renderAgentItemHtml({ kind: "reasoning", text: "court", duration: "" }, "agent");
+  const toolHtml = ctx.renderAgentItemHtml({ kind: "tool", tool: "bash", state: "running", tool_content: "$ ls" }, "agent");
+  const doneHtml = ctx.renderAgentItemHtml({ kind: "tool", tool: "bash", state: "completed", tool_content: "$ ls" }, "agent");
+  const errHtml = ctx.renderAgentItemHtml({ kind: "tool", tool: "bash", state: "error", error: "echec" }, "agent");
+  const questionHtml = ctx.renderAgentItemHtml({ kind: "tool", tool: "question", state: "running" }, "agent");
+  check("raisonnement classe thinking",
+    reasoningHtml.indexOf("ev-thinking") >= 0 && reasoningHtml.indexOf('data-family="thinking"') >= 0, true);
+  check("outil en cours classe tool", toolHtml.indexOf("ev-tool") >= 0, true);
+  check("outil termine classe result",
+    doneHtml.indexOf("ev-result") >= 0 && doneHtml.indexOf("chat-spinner") < 0, true);
+  check("erreur classe error", errHtml.indexOf("ev-error") >= 0, true);
+  check("erreur visible sans clic", errHtml.indexOf('tool-error-content" style="display:block;"') >= 0, true);
+  check("question en attente classe request", questionHtml.indexOf("ev-request") >= 0, true);
+  const countFamilies = (html) => (String(html).match(/ev-(thinking|tool|result|error|request|retry|meta|text)/g) || []).length;
+  check("une seule famille par item",
+    [reasoningHtml, toolHtml, doneHtml, errHtml, questionHtml].map(countFamilies), [1, 1, 1, 1, 1]);
+
+  // 34. Filtres de trace (C) : masquer sans interrompre.
+  const kindOf = (item) => vm.runInContext("toolKindOf(" + JSON.stringify(item) + ")", ctx);
+  check("type d'outil bash", kindOf({ kind: "tool", tool: "bash" }), "bash");
+  check("type d'outil edit", kindOf({ kind: "tool", tool: "write" }), "edit");
+  check("type d'outil read", kindOf({ kind: "tool", tool: "grep" }), "read");
+  check("type d'outil task", kindOf({ kind: "tool", tool: "task" }), "task");
+  check("type d'outil browser", kindOf({ kind: "tool", tool: "playwright_browser_navigate" }), "browser");
+  check("type d'outil mcp", kindOf({ kind: "tool", tool: "mcp__serveur__outil" }), "mcp");
+  check("type d'outil web", kindOf({ kind: "tool", tool: "websearch" }), "web");
+  check("type d'outil plan", kindOf({ kind: "tool", tool: "todowrite" }), "plan");
+  const visible = (input, patch) => vm.runInContext(
+    "traceItemVisible(" + JSON.stringify(input) + ", Object.assign(defaultTraceFilters(), " + JSON.stringify(patch) + "))", ctx);
+  check("onglet thinking : thinking visible", visible({ family: "thinking" }, { tab: "thinking" }), true);
+  check("onglet thinking : outil masque", visible({ family: "tool" }, { tab: "thinking" }), false);
+  check("onglet tools : outil visible", visible({ family: "tool" }, { tab: "tools" }), true);
+  check("onglet tools : resultat visible", visible({ family: "result" }, { tab: "tools" }), true);
+  check("onglet tools : thinking masque", visible({ family: "thinking" }, { tab: "tools" }), false);
+  check("onglet errors : erreur visible", visible({ family: "error" }, { tab: "errors" }), true);
+  check("onglet requests : demande visible", visible({ family: "request" }, { tab: "requests" }), true);
+  check("resultat masque par la case", visible({ family: "result" }, { hideResults: true }), false);
+  check("sous-filtre outil", visible({ family: "tool", toolKind: "bash" }, { tab: "tools", toolKinds: ["edit"] }), false);
+  check("sous-filtre outil accepte", visible({ family: "tool", toolKind: "bash" }, { tab: "tools", toolKinds: ["bash"] }), true);
+  check("bascule outil independante",
+    ctx.toggleToolKind(["bash", "edit"], "bash").join(","), "edit");
+  check("bascule outil ajoute",
+    ctx.toggleToolKind(["edit"], "bash").join(","), "edit,bash");
+  check("outil inconnu (invalid) classe Autres",
+    kindOf({ kind: "tool", tool: "invalid" }), "other");
+  check("outil inconnu filtre comme les autres",
+    visible({ family: "tool", toolKind: "other" }, { tab: "tools", toolKinds: ["bash"] }), false);
+  check("outil inconnu visible si Autres selectionne",
+    visible({ family: "tool", toolKind: "other" }, { tab: "tools", toolKinds: ["other"] }), true);
+  check("aucun outil selectionne ne laisse rien passer",
+    visible({ family: "tool", toolKind: "other" }, { tab: "tools", toolKinds: [] }), false);
+  check("MCP inclut les outils navigateur",
+    visible({ family: "tool", toolKind: "browser" }, { tab: "tools", toolKinds: ["mcp"] }), true);
+  check("Browser n'inclut pas MCP",
+    visible({ family: "tool", toolKind: "mcp" }, { tab: "tools", toolKinds: ["browser"] }), false);
+  vm.runInContext("traceFilters.toolKinds = TRACE_TOOL_KIND_KEYS.slice();", ctx);
+  check("libelle tools complet", ctx.traceToolsLabel(), "Tools");
+  vm.runInContext("traceFilters.toolKinds = ['bash'];", ctx);
+  check("libelle tools un outil", ctx.traceToolsLabel(), "Tools \u2022 Bash");
+  vm.runInContext("traceFilters.toolKinds = ['bash', 'edit'];", ctx);
+  check("libelle tools plusieurs", ctx.traceToolsLabel(), "Tools +2");
+  vm.runInContext("traceFilters.toolKinds = [];", ctx);
+  check("libelle tools aucun", ctx.traceToolsLabel(), "Tools \u2022 aucun");
+  vm.runInContext("traceFilters.toolKinds = TRACE_TOOL_KIND_KEYS.slice();", ctx);
+  check("recherche insensible a la casse", visible({ family: "text", text: "Bonjour" }, { search: "bonJ" }), true);
+  check("texte visible dans l'onglet Tout", visible({ family: "text", text: "x" }, { tab: "all" }), true);
+  check("texte masque hors de l'onglet Tout", visible({ family: "text", text: "x" }, { tab: "thinking" }), false);
+  check("texte visible dans l'onglet Text", visible({ family: "text", text: "x" }, { tab: "text" }), true);
+  check("thinking masque dans l'onglet Text", visible({ family: "thinking" }, { tab: "text" }), false);
+  vm.runInContext(`
+    var __f = defaultTraceFilters();
+    __f.tab = 'tools';
+    __f.toolKinds = ['bash'];
+    __f.hideResults = true;
+    saveTraceFilters('ses_filters_test', __f);
+    globalThis.__loadedFilters = loadTraceFilters('ses_filters_test');
+  `, ctx);
+  check("filtres persistes : onglet", vm.runInContext("__loadedFilters.tab", ctx), "tools");
+  check("filtres persistes : outils", vm.runInContext("__loadedFilters.toolKinds.join(',')", ctx), "bash");
+  check("filtres persistes : resultats", vm.runInContext("__loadedFilters.hideResults", ctx), true);
+
+  // 35. Page Activite (D) : etat des sessions et resume.
+  check("statut busy actif", ctx.activityIsActive({ type: "busy" }), true);
+  check("statut retry actif", ctx.activityIsActive({ type: "retry" }), true);
+  check("statut idle inactif", ctx.activityIsActive({ type: "idle" }), false);
+  const activityItems = [
+    { kind: "tool", tool: "bash", state: "completed" },
+    { kind: "tool", tool: "task", state: "running", subagent: { status: "running" } },
+    { kind: "tool", tool: "task", state: "completed", subagent: { status: "completed" } },
+    { kind: "tool", tool: "edit", state: "running", file: "a.ts" },
+  ];
+  check("outil courant = dernier en cours",
+    ctx.activityToolLabel(ctx.activityCurrentTool(activityItems)), "edit a.ts");
+  check("sous-agents actifs", ctx.activitySubagentCount(activityItems), 1);
+  check("duree du tour", ctx.activityElapsedLabel(1000, 1000 + 65 * 1000), "1 min 05 s");
+  check("duree inconnue", ctx.activityElapsedLabel(0, 0), "");
+  check("debut du tour = dernier message agent",
+    ctx.activityTurnStart([{ role: "agent", time_raw: 10 }, { role: "user" }, { role: "agent", time_raw: 20 }]), 20);
+  vm.runInContext(`
+    activityData = {
+      agents: [],
+      sessionsByAgent: { ali: [
+        { session: 'old', created: 1, updated: 30 },
+        { session: 'new', created: 2, updated: 10 },
+        { session: 'run', created: 3, updated: 20 },
+      ] },
+      statuses: { run: { type: 'busy' } },
+      pendingBySession: {},
+    };
+    globalThis.__targetDefault = activityTraceTargetForAgent('ali');
+    globalThis.__targetExplicit = activityTraceTargetForAgent('ali', 'old');
+  `, ctx);
+  check("trace cible : dernière session utilisée d'abord", vm.runInContext("__targetDefault", ctx), "old");
+  check("trace cible : session choisie", vm.runInContext("__targetExplicit", ctx), "old");
+
+  // 36. Page Activite : rendu des sessions actives et des compteurs.
+  vm.runInContext(`
+    activityData = { agents: [],
+                     sessionsByAgent: { ali: [{ session: 's1', cost: '$0.50' }, { session: 's2', cost: '$0.25' }] },
+                     statuses: {}, pendingBySession: {} };
+  `, ctx);
+  ctx.renderActivityRows([{
+    sessionID: "ses_a", agentFile: "ali", title: "Travail en cours", status: "busy",
+    currentTool: { kind: "tool", tool: "bash", tool_content: "$ ls" },
+    subagentCount: 2, pendingPermission: 1, pendingQuestion: 1,
+    start: Date.now() - 65000, usage: 12,
+  }]);
+  check("activite : compteur sessions du projet", activityActiveCountEl.textContent, "2");
+  check("activite : coût du projet", ctx.activityProjectCost(), 0.75);
+  check("activite : titre rendu", activityListEl.innerHTML.indexOf("Travail en cours") >= 0, true);
+  check("activite : outil courant", activityListEl.innerHTML.indexOf("bash") >= 0, true);
+  check("activite : badges", activityListEl.innerHTML.indexOf("# 2") >= 0, true);
+  check("activite : contexte", activityListEl.innerHTML.indexOf("12 % contexte") >= 0, true);
+  ctx.renderActivityRows([]);
+  check("activite : etat vide", activityListEl.innerHTML.indexOf("Aucune session active") >= 0, true);
+  check("activite : total conserve sans session active",
+    activityActiveCountEl.textContent, "2");
+  vm.runInContext("activityData.projectSessions = 7;", ctx);
+  check("activite : compteur serveur prioritaire", ctx.activityProjectSessionCount(), 7);
+
+  // 37. Code inline en streaming : le role « assistant » est traite comme
+  // « agent », donc plus de balise <code> sans actualiser la page.
+  ctx.marked = { parse: function (text) { return String(text).replace(/`([^`]+)`/g, "<code>$1</code>"); } };
+  ctx.DOMPurify = { sanitize: function (html) { return html; } };
+  const liveMd = ctx.renderChatMarkdown("un `mot` ici", "assistant");
+  check("assistant : pas de balise code", liveMd.indexOf("<code>") < 0, true);
+  check("assistant : mot en span md-code-inline", liveMd.indexOf('class="md-code-inline"') >= 0, true);
+  const agentMd = ctx.renderChatMarkdown("un `mot` ici", "agent");
+  check("agent : pas de balise code", agentMd.indexOf("<code>") < 0, true);
+  delete ctx.marked;
+  delete ctx.DOMPurify;
+
+  // 38. Page Activite : resume par agent, cartes et panneau selectionne.
+  vm.runInContext(`
+    activityData = {
+      agents: [
+        { agent_file: 'ali', display_name: 'Ali', role: 'build-front' },
+        { agent_file: 'bamse', display_name: 'Bamse', role: 'build-back' },
+      ],
+      sessionsByAgent: {
+        ali: [
+          { session: 's1', title: 'Discussion A', cost: '$0.50', tokens: 100, created: 10, model: 'opencode/a' },
+          { session: 's2', title: 'Discussion B', cost: '$0.25', tokens: 200, created: 20, model: 'opencode/b' },
+        ],
+        bamse: [],
+      },
+      statuses: { s1: { type: 'busy' }, s2: { type: 'idle' } },
+      pendingBySession: { s1: { permission: 1, question: 2 } },
+    };
+    activitySelectedAgent = 'ali';
+    globalThis.__summary = activityAgentSummary('ali', activityData.sessionsByAgent.ali);
+    renderActivityAgentCards();
+    renderActivityAgentPanel();
+  `, ctx);
+  check("resume agent : actives", vm.runInContext("__summary.active", ctx), 1);
+  check("resume agent : sessions", vm.runInContext("__summary.total", ctx), 2);
+  check("resume agent : cout", vm.runInContext("__summary.cost", ctx), 0.75);
+  check("resume agent : tokens", vm.runInContext("__summary.tokens", ctx), 300);
+  check("resume agent : demandes", vm.runInContext("__summary.pending", ctx), 3);
+  check("resume agent : derniere activite", vm.runInContext("__summary.last", ctx), 20);
+  check("resume agent : modeles", vm.runInContext("__summary.models.join(',')", ctx), "opencode/a,opencode/b");
+  check("cartes agents : une carte par agent",
+    (activityAgentCardsEl.innerHTML.match(/class="activity-agent-card/g) || []).length, 2);
+  check("cartes agents : selection",
+    activityAgentCardsEl.innerHTML.indexOf("activity-agent-card--selected") >= 0, true);
+  check("cartes agents : active", activityAgentCardsEl.innerHTML.indexOf("1 active") >= 0, true);
+  check("panneau agent : titre", activityAgentTitleEl.textContent, "Ali");
+  check("panneau agent : kpi actives", activityAgentKpisEl.innerHTML.indexOf("Sessions actives") >= 0, true);
+  check("panneau agent : sessions listees", activityAgentSessionsEl.innerHTML.indexOf("Discussion A") >= 0, true);
+  check("agents dedoublonnes",
+    ctx.dedupeAgentEntries([{ agent_file: "ali" }, { agent_file: "bamse" }, { agent_file: "ali" }])
+      .map((a) => a.agent_file).join(","), "ali,bamse");
+
+  const traceThinking = ctx.renderActivityTraceItem({ kind: "reasoning", text: "je réfléchis", part_id: "p1" });
+  check("trace : famille thinking", traceThinking.indexOf('data-family="thinking"') >= 0, true);
+  check("trace : aucun wrapper pre/code",
+    traceThinking.indexOf("<pre") < 0 && traceThinking.indexOf("<code") < 0, true);
+  const traceTool = ctx.renderActivityTraceItem({ kind: "tool", tool: "bash", state: "running", file: "a.sh" });
+  check("trace : type d'outil", traceTool.indexOf('data-tool-kind="bash"') >= 0, true);
+
+  // 39. Pagination de la discussion : URL par tours, libelle et page ancienne.
+  check("url messages paginee",
+    ctx.chatMessagesUrl("ses_a"), "/api/chat/session/ses_a/messages?turns=4");
+  check("url messages avec curseur",
+    ctx.chatMessagesUrl("ses_a", 12), "/api/chat/session/ses_a/messages?turns=4&before=12");
+  check("url messages complete",
+    ctx.chatMessagesUrl("ses_a", null, 0), "/api/chat/session/ses_a/messages");
+  vm.runInContext(
+    "chatMessagePage = { sessionId: 'ses_a', hasMore: true, nextBefore: 5, total: 40, loaded: 15, loadingOlder: false };",
+    ctx);
+  check("libelle anciens messages",
+    ctx.chatLoadOlderLabel(), "------- Afficher les anciens messages (25 restants) -------");
+  ctx.renderLoadOlderRow();
+  check("ligne anciens messages en tete",
+    convEl.children[0] && convEl.children[0].id, "chat-load-older");
+  messagesPayload = { ok: true, has_more: false, next_before: null, total: 40, messages: [
+    { role: "user", text: "vieux 1", message_id: "msg_old1", seq: 3 },
+    { role: "agent", text: "vieux 2", message_id: "msg_old2", seq: 4,
+      items: [{ kind: "text", text: "vieux 2", part_id: "p_old2" }] },
+  ] };
+  const beforeChildren = convEl.children.length;
+  await ctx.loadOlderMessages();
+  check("page ancienne ajoutee", convEl.children.length > beforeChildren, true);
+  check("plus de page ancienne apres chargement",
+    vm.runInContext("chatMessagePage.hasMore", ctx), false);
+  check("messages anciens comptes",
+    vm.runInContext("chatMessagePage.loaded", ctx), 17);
+  messagesPayload = { ok: true, messages: [] };
+  convEl.children = [];
+  vm.runInContext(
+    "chatMessagePage = { sessionId: '', hasMore: false, nextBefore: null, total: 0, loaded: 0, loadingOlder: false };",
+    ctx);
+
+  // 40. Menu Tools : rendu du menu deroulant et resume de la selection.
+  vm.runInContext(`
+    traceContextKey = 'activity:ali';
+    activityTraceSessionId = 's1';
+    traceSourceItems = [
+      { kind: 'tool', tool: 'bash' },
+      { kind: 'tool', tool: 'bash' },
+      { kind: 'tool', tool: 'edit' },
+    ];
+    traceFilters = defaultTraceFilters();
+    traceFilters.tab = 'tools';
+    traceFilters.toolKinds = ['bash'];
+    traceToolsMenuOpen = true;
+    renderTraceFilters();
+  `, ctx);
+  check("menu tools visible", traceFilterToolsEl.hidden, false);
+  check("menu tools liste bash", traceFilterToolsEl.innerHTML.indexOf("Bash") >= 0, true);
+  check("menu tools compteur bash", traceFilterToolsEl.innerHTML.indexOf(">2<") >= 0, true);
+  check("onglet tools actif", traceFilterChipsEl.innerHTML.indexOf("trace-tab--active") >= 0, true);
+  check("onglet tools resume selection",
+    traceFilterChipsEl.innerHTML.indexOf("Tools \u2022 Bash") >= 0, true);
+  check("menu tools action selectionner",
+    traceFilterToolsEl.innerHTML.indexOf("Tout sélectionner") >= 0, true);
+  vm.runInContext(
+    "traceFilters.toolKinds = TRACE_TOOL_KIND_KEYS.slice(); traceToolsMenuOpen = true; renderTraceFilters();",
+    ctx);
+  check("menu tools action deselectionner",
+    traceFilterToolsEl.innerHTML.indexOf("Tout désélectionner") >= 0, true);
+  vm.runInContext("traceToolsMenuOpen = false; renderTraceFilters();", ctx);
+  check("menu tools masque quand ferme", traceFilterToolsEl.hidden, true);
+
+  // 42. Graphiques : agrégations pures (aucun canvas requis).
+  vm.runInContext(`
+    activityData = {
+      agents: [
+        { agent_file: 'ali', display_name: 'Ali' },
+        { agent_file: 'bamse', display_name: 'Bamse' },
+      ],
+      sessionsByAgent: {
+        ali: [
+          { session: 's1', title: 'A', cost: '$0.50', tokens: 100, created: 1 },
+          { session: 's2', title: 'B', cost: '$0.25', tokens: 200, created: 2 },
+        ],
+        bamse: [ { session: 's3', title: 'C', cost: '$1.00', tokens: 500, created: 3 } ],
+      },
+      statuses: { s1: { type: 'busy' }, s2: { type: 'idle' }, s3: { type: 'retry' } },
+      pendingBySession: {},
+    };
+    globalThis.__costByAgent = activityCostByAgent(activityData.agents, activityData.sessionsByAgent);
+    globalThis.__sessionsByAgent = activitySessionsByAgent(activityData.agents, activityData.sessionsByAgent, activityData.statuses);
+    globalThis.__tokensByAgent = activityTokensByAgent(activityData.agents, activityData.sessionsByAgent);
+    globalThis.__share = activitySessionShare(activityData.agents, activityData.sessionsByAgent);
+    globalThis.__familyDist = traceFamilyDistribution([
+      { kind: 'tool', tool: 'bash' }, { kind: 'tool', tool: 'bash' },
+      { kind: 'tool', tool: 'playwright_browser_click' },
+    ]);
+    globalThis.__topTools = traceTopToolData([
+      { kind: 'tool', tool: 'bash' }, { kind: 'tool', tool: 'bash' },
+      { kind: 'tool', tool: 'read' },
+    ], 8);
+  `, ctx);
+  check("graphique : coût par agent",
+    vm.runInContext("__costByAgent.labels.join(',')", ctx), "Bamse,Ali");
+  check("graphique : coût par agent valeurs",
+    vm.runInContext("__costByAgent.values.join(',')", ctx), "1,0.75");
+  check("graphique : sessions actives", vm.runInContext("__sessionsByAgent.active.join(',')", ctx), "1,1");
+  check("graphique : sessions inactives", vm.runInContext("__sessionsByAgent.inactive.join(',')", ctx), "1,0");
+  check("graphique : initiales des agents",
+    vm.runInContext("__sessionsByAgent.labels.join(',')", ctx), "AL,BA");
+  check("graphique : noms complets en infobulle",
+    vm.runInContext("__sessionsByAgent.fullLabels.join(',')", ctx), "Ali,Bamse");
+  check("graphique : tokens par agent",
+    vm.runInContext("__tokensByAgent.labels.join(',')", ctx), "AL,BA");
+  check("graphique : noms des agents en infobulle tokens",
+    vm.runInContext("__tokensByAgent.fullLabels.join(',')", ctx), "Ali,Bamse");
+  check("graphique : tokens par agent valeurs",
+    vm.runInContext("__tokensByAgent.values.join(',')", ctx), "300,500");
+  vm.runInContext(`
+    globalThis.__tokensAll = activityTokensByAgent([
+      { agent_file: 'lawibrahim', display_name: 'Lawibrahim' },
+      { agent_file: 'ali', display_name: 'Ali' },
+      { agent_file: 'bamse', display_name: 'Bamse' },
+      { agent_file: 'hadji', display_name: 'Hadji' },
+      { agent_file: 'hifadhui', display_name: 'Hifadhui' },
+      { agent_file: 'zawadi', display_name: 'Zawadi' },
+    ], { ali: [{ tokens: 4000 }], bamse: [{ tokens: 1200000 }] });
+  `, ctx);
+  check("graphique tokens : six agents dans l'ordre",
+    vm.runInContext("__tokensAll.labels.join(',')", ctx), "LA,AL,BA,HA,HI,ZA");
+  check("graphique tokens : zéros conservés",
+    vm.runInContext("__tokensAll.values.join(',')", ctx), "0,4000,1200000,0,0,0");
+  check("tokens abrégés K", ctx.formatChartTokens(4000), "4K");
+  check("tokens abrégés M", ctx.formatChartTokens(1200000), "1.2M");
+  check("tokens abrégés zéro", ctx.formatChartTokens(0), "0");
+  check("tokens abrégés petits", ctx.formatChartTokens(999), "999");
+  const hourAnchor = new Date(2026, 0, 1, 12, 30, 0).getTime();
+  const hourAt = (d, h, m) => new Date(2026, 0, d, h, m, 0).getTime();
+  vm.runInContext(`
+    globalThis.__perHour = traceActivityLast24h([
+      { time: ${hourAt(1, 12, 10)} },
+      { time: ${hourAt(1, 11, 50)} },
+      { time: ${hourAt(0, 13, 0)} },
+      { time: ${hourAt(0, 12, 0)} },
+      { time: ${hourAt(0, 11, 0)} },
+    ], ${hourAnchor});
+    globalThis.__tb = traceTokenBreakdown([
+      { tokens_breakdown: { input: 10, output: 5, reasoning: 2, cache_read: 7, cache_write: 3 } },
+      { tokens_breakdown: { input: 1, output: 0, reasoning: 0, cache_read: 2, cache_write: 0 } },
+      {},
+    ]);
+  `, ctx);
+  check("activité sur 24h : 25 points", vm.runInContext("__perHour.values.length", ctx), 25);
+  check("activité sur 24h : bornes 14h hier / 14h aujourd'hui",
+    vm.runInContext("__perHour.values[0] + '/' + __perHour.values[24]", ctx), "1/1");
+  check("activité sur 24h : heures intermédiaires",
+    vm.runInContext("__perHour.values[1] + '/' + __perHour.values[23]", ctx), "1/1");
+  check("activité sur 24h : total", vm.runInContext("__perHour.total", ctx), 4);
+  check("activité sur 24h : bornes de la même heure",
+    vm.runInContext("__perHour.labels[0] + '/' + __perHour.labels[24]", ctx), "12h/12h");
+  check("activité sur 24h : heure suivante",
+    vm.runInContext("__perHour.labels[1]", ctx), "13h");
+  vm.runInContext(`
+    globalThis.__fromBuckets = traceHourlyFromBuckets([
+      [${hourAt(1, 12, 0)}, 3],
+      [${hourAt(1, 11, 0)}, 2],
+    ], ${hourAnchor});
+  `, ctx);
+  check("buckets horaires : dernier point", vm.runInContext("__fromBuckets.values[24]", ctx), 3);
+  check("buckets horaires : avant-dernier", vm.runInContext("__fromBuckets.values[23]", ctx), 2);
+  check("buckets horaires : total", vm.runInContext("__fromBuckets.total", ctx), 5);
+  check("tokens par type : entrée", vm.runInContext("__tb.input", ctx), 11);
+  check("tokens par type : cache lu", vm.runInContext("__tb.cache_read", ctx), 9);
+  check("tokens par type : cache écrit", vm.runInContext("__tb.cache_write", ctx), 3);
+
+  // 43. Activite : periode, heatmap, alertes, demandes et export.
+  const fixedNow = new Date(2026, 0, 10, 12, 0, 0).getTime();
+  check("periode tout", ctx.activityPeriodCutoff("all", fixedNow), 0);
+  check("periode 7 jours",
+    ctx.activityPeriodCutoff("7d", fixedNow), fixedNow - 7 * 24 * 3600 * 1000);
+  const todayCut = ctx.activityPeriodCutoff("today", fixedNow);
+  check("periode aujourd'hui = minuit local",
+    new Date(todayCut).getHours() === 0 && todayCut <= fixedNow, true);
+
+  vm.runInContext(`
+    globalThis.__heat = activityHeatmapData(
+      [{ agent_file: 'ali', display_name: 'Ali' }],
+      { ali: [
+        { session: 'a', created: ${fixedNow}, updated: ${fixedNow - 5 * 24 * 3600 * 1000} },
+        { session: 'b', created: ${fixedNow - 24 * 3600 * 1000}, updated: ${fixedNow} },
+        { session: 'c', created: ${fixedNow - 5 * 24 * 3600 * 1000}, updated: ${fixedNow} },
+      ] },
+      ${fixedNow}, 3);
+  `, ctx);
+  check("heatmap : 3 jours", vm.runInContext("__heat.labels.length", ctx), 3);
+  check("heatmap : jours de création", vm.runInContext("__heat.rows[0].cells.join(',')", ctx), "0,1,1");
+  check("heatmap : monogramme", vm.runInContext("__heat.rows[0].monogram", ctx), "AL");
+  ctx.renderActivityHeatmap();
+  check("heatmap : rendu", activityHeatmapEl.innerHTML.indexOf("heatmap-cell") >= 0, true);
+
+  const alerts = (input) => vm.runInContext(
+    "activityAlerts(" + JSON.stringify(input) + ", " + fixedNow + ")", ctx);
+  check("alerte : inactivite",
+    alerts({ status: "busy", lastActivity: fixedNow - 6 * 60000 }), ["stale"]);
+  check("alerte : aucun bruit",
+    alerts({ status: "busy", lastActivity: fixedNow - 60000 }), []);
+  check("alerte : retry + erreur + contexte",
+    alerts({ status: "retry", lastActivity: fixedNow - 60000, retryCount: 1, hasError: true, usagePct: 90 }),
+    ["retry", "error", "context"]);
+
+  vm.runInContext(`
+    globalThis.__pendingReqs = activityPendingRequests(
+      [{ sessionID: 's1', agentFile: 'ali', title: 'T' }],
+      { s1: { permission: [{ id: 'p', permission: 'bash', patterns: ['x'] }],
+              question: [{ id: 'q', questions: [{ header: 'H', question: 'Q' }] }] } });
+  `, ctx);
+  check("demandes : deux entrees", vm.runInContext("__pendingReqs.length", ctx), 2);
+  check("demandes : permission", vm.runInContext("__pendingReqs[0].kind", ctx), "permission");
+  check("demandes : question", vm.runInContext("__pendingReqs[1].kind", ctx), "question");
+  check("demandes : libelle question", vm.runInContext("__pendingReqs[1].label", ctx), "H");
+  ctx.renderActivityPending(vm.runInContext("__pendingReqs", ctx));
+  check("demandes : rendu", activityPendingListEl.innerHTML.indexOf("Ouvrir") >= 0, true);
+
+  vm.runInContext(`
+    globalThis.__csv = activityCsv(
+      [{ agent_file: 'ali', display_name: 'Ali' }],
+      { ali: [{ session: 's1', title: 'A, B', created: ${fixedNow}, model: 'opencode/a', tokens: 10, cost: '$0.50' }] },
+      {}, 'all', ${fixedNow});
+    globalThis.__jsonExport = activityExportJson(
+      [{ agent_file: 'ali', display_name: 'Ali' }],
+      { ali: [{ session: 's1', title: 'A, B', created: ${fixedNow}, model: 'opencode/a', tokens: 10, cost: '$0.50' }] },
+      {}, 'all', ${fixedNow});
+  `, ctx);
+  check("export csv : entete", vm.runInContext("__csv.split('\\n')[0]", ctx),
+    "agent,session,titre,etat,cree_le,modele,tokens,cout");
+  check("export csv : titre echappe",
+    vm.runInContext("__csv.indexOf('\"A, B\"') >= 0", ctx), true);
+  check("export json : une session",
+    vm.runInContext("JSON.parse(__jsonExport).sessions.length", ctx), 1);
+  check("export json : periode",
+    vm.runInContext("JSON.parse(__jsonExport).period", ctx), "all");
+  check("graphique : part des sessions",
+    vm.runInContext("__share.values.join(',')", ctx), "2,1");
+  check("graphique : familles d'outils",
+    vm.runInContext("__familyDist.labels.join(',')", ctx), "Bash,Browser");
+  check("graphique : top outils",
+    vm.runInContext("__topTools.labels.join(',')", ctx), "bash,read");
+
+  // 41. Outils non sollicités : six formulations distinctes dans l'aperçu.
+  vm.runInContext(`
+    activityData = { agents: [{ agent_file: 'ali', display_name: 'Ali' }],
+                     sessionsByAgent: {}, statuses: {}, pendingBySession: {} };
+    activitySelectedAgent = 'ali';
+    traceFilters = defaultTraceFilters();
+    traceFilters.tab = 'tools';
+    traceSourceItems = [{ kind: 'tool', tool: 'bash' }];
+    activityTraceSessionId = 's1';
+    activityTraceItems = [{ kind: 'tool', tool: 'bash', state: 'completed', part_id: 'p1' }];
+    globalThis.__emptyMcp = traceToolEmptyMessage('mcp', 'ali');
+    globalThis.__emptyAll = TRACE_TOOL_KINDS.map(function (t) {
+      return traceToolEmptyMessage(t.key, 'ali');
+    });
+    renderActivityTrace();
+  `, ctx);
+  check("message MCP personnalise",
+    vm.runInContext("__emptyMcp", ctx),
+    "Ali n'a sollicité aucun serveur MCP dans cette trace.");
+  check("messages distincts par outil",
+    vm.runInContext("new Set(__emptyAll).size", ctx), 9);
+  check("bloc non sollicites affiche",
+    activityTracePreviewEl.innerHTML.indexOf("Non sollicités") >= 0, true);
+  check("Bash sollicite absent du bloc",
+    activityTracePreviewEl.innerHTML.indexOf('data-tool-empty="bash"') < 0, true);
+  check("MCP non sollicite liste",
+    activityTracePreviewEl.innerHTML.indexOf('data-tool-empty="mcp"') >= 0, true);
+  vm.runInContext("traceFilters.toolKinds = []; renderActivityTrace();", ctx);
+  check("aucun outil selectionne -> aucun bloc",
+    activityTracePreviewEl.innerHTML.indexOf("Non sollicités") < 0, true);
+  vm.runInContext(`
+    traceFilters.toolKinds = TRACE_TOOL_KIND_KEYS.slice();
+    traceSourceItems = [
+      { kind: 'reasoning' },
+      { kind: 'tool', tool: 'bash' },
+      { kind: 'tool', tool: 'bash', state: 'completed' },
+      { kind: 'text', text: 'x' },
+      { kind: 'retry' },
+      { kind: 'tool', tool: 'question', state: 'running' },
+    ];
+    updateTraceCounts();
+  `, ctx);
+  check("compteurs coherents",
+    vm.runInContext("traceCounts.all === traceCounts.thinking + traceCounts.tools"
+      + " + traceCounts.errors + traceCounts.requests + traceCounts.text", ctx), true);
 
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");
 })();
