@@ -1714,9 +1714,9 @@ function resetChatState() {
 
   // 39. Pagination de la discussion : URL par tours, libelle et page ancienne.
   check("url messages paginee",
-    ctx.chatMessagesUrl("ses_a"), "/api/chat/session/ses_a/messages?turns=4");
+    ctx.chatMessagesUrl("ses_a"), "/api/chat/session/ses_a/messages?turns=4&limit=60");
   check("url messages avec curseur",
-    ctx.chatMessagesUrl("ses_a", 12), "/api/chat/session/ses_a/messages?turns=4&before=12");
+    ctx.chatMessagesUrl("ses_a", 12), "/api/chat/session/ses_a/messages?turns=4&limit=60&before=12");
   check("url messages complete",
     ctx.chatMessagesUrl("ses_a", null, 0), "/api/chat/session/ses_a/messages");
   vm.runInContext(

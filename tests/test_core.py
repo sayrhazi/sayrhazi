@@ -3205,6 +3205,12 @@ class TestChatSessionApi(unittest.TestCase):
         tout, more, _, _, _ = self.ns["select_message_page"](db, "s1", 0, 0)
         self.assertEqual(len(tout), 7)
         self.assertFalse(more)
+        # Plafond de sécurité : un tour enorme reste paginé.
+        page3, more3, next3, _, seq3 = self.ns["select_message_page"](db, "s1", 0, 0, 2)
+        self.assertEqual([r[0] for r in page3], ["m6", "m7"])
+        self.assertTrue(more3)
+        self.assertEqual(next3, 6)
+        self.assertEqual(seq3, 5)
 
     def test_compteurs_du_projet(self):
         """Sessions et messages sont comptés pour le seul projet demandé."""

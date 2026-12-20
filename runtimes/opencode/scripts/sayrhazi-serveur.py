@@ -2069,13 +2069,16 @@ def _build_unified_diff(file_path: str, old_string: str, new_string: str) -> str
     return "\n".join(diff)
 
 
-def select_message_page(db, session_id: str, turns: int = 0, before: int = 0):
+def select_message_page(db, session_id: str, turns: int = 0, before: int = 0,
+                        max_messages: int = 0):
     """Page de messages d'une session, par tours complets.
 
     Un tour commence a un message utilisateur. `turns` > 0 limite la page aux
     `turns` derniers tours avant le curseur `before` (rowid exclusif) ; 0 charge
-    tout. Retourne (rows, has_more, next_before, total, seq_base) ou `rows` est
-    une liste de (id, data, time_created, rowid) en ordre chronologique.
+    tout. `max_messages` > 0 plafonne la page (un tour peut etre enorme) en
+    gardant les messages les plus recents. Retourne
+    (rows, has_more, next_before, total, seq_base) ou `rows` est une liste de
+    (id, data, time_created, rowid) en ordre chronologique.
     """
     cur = db.cursor()
     cur.execute("SELECT COUNT(*) FROM message WHERE session_id = ?", (session_id,))
@@ -2116,6 +2119,12 @@ def select_message_page(db, session_id: str, turns: int = 0, before: int = 0):
         args.append(int(before))
     sql += " ORDER BY rowid ASC"
     rows = cur.execute(sql, args).fetchall()
+
+    # Plafond : on garde les plus recents, le reste passe au curseur suivant.
+    if max_messages and len(rows) > int(max_messages):
+        rows = rows[-int(max_messages):]
+        start = int(rows[0][3])
+        has_more = True
 
     seq_base = 0
     if start:
@@ -3303,6 +3312,7 @@ class ServerHandler(_mod.Handler):
 
         turns = _int_param("turns")
         before = _int_param("before")
+        limit = _int_param("limit")
         try:
             import sqlite3
             db_path = opencode_db_path()
@@ -3315,7 +3325,7 @@ class ServerHandler(_mod.Handler):
                 # Page de messages (tours complets) : rowid est l'ordre
                 # d'insertion SQLite, plus fiable que time_created.
                 msg_rows, has_more, next_before, total, seq_base = select_message_page(
-                    db, session_id, turns, before)
+                    db, session_id, turns, before, limit)
                 # Agrégats sur toute la session (indépendants de la page) :
                 # activité horaire et répartition des tokens.
                 hourly = session_hourly_activity(db, session_id)

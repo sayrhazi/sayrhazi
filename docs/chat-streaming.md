@@ -27,12 +27,15 @@ suppositions.
 ## Pagination de la discussion
 
 L'ouverture d'une session ne lit plus tout le fil : `GET
-/api/chat/session/:id/messages?turns=4` renvoie les 4 derniers tours complets
-(un tour commence à un message utilisateur), avec `has_more`, `next_before` et
-`total`. Le curseur `before` est le plus ancien message déjà chargé (exclu) ;
-chaque page ne lit les `part` que de ses messages et calcule une séquence
-globale. La ligne « ------- Afficher les anciens messages (N restants) -------
-» charge la page précédente en tête, en conservant la position de lecture.
+/api/chat/session/:id/messages?turns=4&limit=60` renvoie les 4 derniers tours
+complets (un tour commence à un message utilisateur) sans dépasser 60
+messages, avec `has_more`, `next_before` et `total`. Le curseur `before` est
+le plus ancien message déjà chargé (exclu) ; chaque page ne lit les `part`
+que de ses messages et calcule une séquence globale. La ligne
+« ------- Afficher les anciens messages (N restants) ------- » charge la page
+précédente en tête, en conservant la position de lecture. Le plafond de 60
+messages garantit la pagination même quand un seul tour contient des
+centaines de messages.
 
 Une session en revert garde le chargement complet : la frontière et les
 messages masqués doivent être connus avant de réécrire la saisie.
