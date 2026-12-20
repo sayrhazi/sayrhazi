@@ -2,6 +2,7 @@
 
 - Next agent : l'en-tête précise le contrôle QA en attente (`qa (integrated)`, `qa (visual_qa)`) sans changer le rôle lancé ; consigne ajoutée pour que `next_agents` ne contienne que des rôles stables et que le contrôle aille dans `controls_to_replay`.
 - Activité : la heatmap compte les échanges réels par jour et par agent (messages utilisateur agrégés côté serveur sur toutes les sessions, sans nouvelle base), avec repli sur la dernière utilisation des sessions - trois appels du même agent dans une session donnent bien trois activités.
+- Chat : la pagination s'applique à toutes les sessions - `limit=60` plafonne chaque page quand un seul tour contient des centaines de messages (sinon la session était encore chargée en entier).
 
 ## 0.20.0 - 2026-12-19
 

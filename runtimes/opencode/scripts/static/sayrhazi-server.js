@@ -24,6 +24,8 @@ let isNavigating = false;
 let lastPath = null;
 // Pagination de la discussion : tours complets chargés à la fois (option B).
 const CHAT_TURNS_PER_PAGE = 4;
+// Un tour peut contenir des centaines de messages : plafond par page.
+const CHAT_MAX_MESSAGES_PER_PAGE = 60;
 var chatMessagePage = {
   sessionId: "", hasMore: false, nextBefore: null,
   total: 0, loaded: 0, loadingOlder: false,
@@ -3319,6 +3321,7 @@ function chatMessagesUrl(sessionId, before, turns) {
   var t = turns === undefined ? CHAT_TURNS_PER_PAGE : Number(turns);
   if (!t) return url;
   url += "?turns=" + t;
+  url += "&limit=" + CHAT_MAX_MESSAGES_PER_PAGE;
   if (before !== null && before !== undefined && before !== "") {
     url += "&before=" + encodeURIComponent(String(before));
   }
