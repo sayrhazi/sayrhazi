@@ -2140,6 +2140,26 @@ def project_activity_counts(db, directory: str):
     return sessions, messages
 
 
+def project_daily_activity(db, directory: str) -> list:
+    """[{day, agent, count}] : messages utilisateur par jour et par agent.
+
+    Compte les échanges réels (pas les sessions) : appeler trois fois le même
+    agent dans une session donne trois activités. Jour calculé en heure locale.
+    """
+    directory = str(directory or "").replace("\\", "/")
+    cur = db.cursor()
+    cur.execute(
+        "SELECT strftime('%Y-%m-%d', m.time_created / 1000, 'unixepoch', 'localtime') AS day,"
+        " s.agent, COUNT(*)"
+        " FROM message m JOIN session s ON s.id = m.session_id"
+        " WHERE s.directory = ? AND json_valid(m.data)"
+        "   AND json_extract(m.data, '$.role') = 'user'"
+        " GROUP BY day, s.agent ORDER BY day, s.agent",
+        (directory,))
+    return [{"day": str(day or ""), "agent": str(agent or ""), "count": int(n or 0)}
+            for day, agent, n in cur.fetchall()]
+
+
 def session_hourly_activity(db, session_id: str) -> list:
     """[[heure_ms, nombre_de_parts], …] sur toute la session.
 
@@ -3055,13 +3075,16 @@ class ServerHandler(_mod.Handler):
                 return
             db = sqlite3.connect("file:" + str(db_path) + "?mode=ro", uri=True, timeout=5)
             try:
-                sessions, messages = project_activity_counts(db, str(ServerHandler.project_root or ""))
+                root = str(ServerHandler.project_root or "")
+                sessions, messages = project_activity_counts(db, root)
+                daily = project_daily_activity(db, root)
             finally:
                 db.close()
         except Exception as exc:
             self._send_json({"ok": False, "message": str(exc)}, status=500)
             return
-        self._send_json({"ok": True, "sessions": sessions, "messages": messages})
+        self._send_json({"ok": True, "sessions": sessions, "messages": messages,
+                         "daily": daily})
 
     def _handle_chat_find_file(self) -> None:
         """GET /api/chat/find-file?query=<q>&type=file|directory&limit=<n> - autocomplétion @.

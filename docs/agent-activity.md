@@ -303,10 +303,10 @@ Interface de la page, de haut en bas :
     stockés par OpenCode. Le serveur doit être redémarré après la mise à jour ;
     sans données, la courbe est masquée et la répartition des tokens affiche
     une note explicite.
-- Heatmap des sessions **créées** par agent et par jour (14 jours), case vide
-  distincte et légende d'intensité. Elle s'appuie sur l'historique du chat
-  (10 sessions au plus par agent) : elle ne couvre pas forcément toutes les
-  sessions du projet, dont le total reste affiché dans les cartes.
+- Heatmap de l'activité par agent et par jour (14 jours). Les échanges
+  (messages utilisateur) sont agrégés côté serveur sur toutes les sessions
+  du projet ; sans agrégat disponible, repli sur la dernière utilisation des
+  sessions connues. Case vide distincte et légende d'intensité.
 - Tableau triable (session, agent, modèle, état, durée, tokens, coût, outils,
   demandes) : à venir.
 - Rafraîchissement par SSE et bouton manuel ; pas de polling permanent.

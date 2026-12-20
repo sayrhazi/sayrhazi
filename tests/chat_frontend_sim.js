@@ -1892,15 +1892,32 @@ function resetChatState() {
     globalThis.__heat = activityHeatmapData(
       [{ agent_file: 'ali', display_name: 'Ali' }],
       { ali: [
-        { session: 'a', created: ${fixedNow}, updated: ${fixedNow - 5 * 24 * 3600 * 1000} },
-        { session: 'b', created: ${fixedNow - 24 * 3600 * 1000}, updated: ${fixedNow} },
-        { session: 'c', created: ${fixedNow - 5 * 24 * 3600 * 1000}, updated: ${fixedNow} },
+        { session: 'a', created: ${fixedNow - 5 * 24 * 3600 * 1000}, updated: ${fixedNow} },
+        { session: 'b', created: ${fixedNow - 24 * 3600 * 1000}, updated: ${fixedNow - 24 * 3600 * 1000} },
+        { session: 'c', created: ${fixedNow - 5 * 24 * 3600 * 1000}, updated: ${fixedNow - 5 * 24 * 3600 * 1000} },
       ] },
       ${fixedNow}, 3);
   `, ctx);
   check("heatmap : 3 jours", vm.runInContext("__heat.labels.length", ctx), 3);
-  check("heatmap : jours de création", vm.runInContext("__heat.rows[0].cells.join(',')", ctx), "0,1,1");
+  check("heatmap : jours d'activité", vm.runInContext("__heat.rows[0].cells.join(',')", ctx), "0,1,1");
   check("heatmap : monogramme", vm.runInContext("__heat.rows[0].monogram", ctx), "AL");
+  const dayKey = (ms) => {
+    const d = new Date(ms);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") +
+      "-" + String(d.getDate()).padStart(2, "0");
+  };
+  vm.runInContext(`
+    globalThis.__heatDaily = activityHeatmapData(
+      [{ agent_file: 'ali', display_name: 'Ali' }],
+      {},
+      ${fixedNow}, 3,
+      [{ agent: 'ali', day: '${dayKey(fixedNow)}', count: 3 },
+       { agent: 'ali', day: '${dayKey(fixedNow - 24 * 3600 * 1000)}', count: 1 }]);
+  `, ctx);
+  check("heatmap quotidienne : aujourd'hui",
+    vm.runInContext("__heatDaily.rows[0].cells[2]", ctx), 3);
+  check("heatmap quotidienne : hier",
+    vm.runInContext("__heatDaily.rows[0].cells[1]", ctx), 1);
   ctx.renderActivityHeatmap();
   check("heatmap : rendu", activityHeatmapEl.innerHTML.indexOf("heatmap-cell") >= 0, true);
 

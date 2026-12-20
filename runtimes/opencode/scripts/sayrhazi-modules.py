@@ -513,6 +513,40 @@ def agent_color(project_root: Path, agent_file: str) -> str:
     return ""
 
 
+def next_agent_labels(entry: dict) -> list[str]:
+    """Libellés du prochain agent : rôle stable + contrôle QA entre parenthèses.
+
+    `qa` reste le seul rôle lançable ; `qa (integrated)` ou `qa (visual_qa)`
+    ne fait que préciser la nature du contrôle en attente.
+    """
+    if not isinstance(entry, dict):
+        return []
+    controls_by_agent: dict[str, list[str]] = {}
+    for control in entry.get("controls") or []:
+        name = str(control or "").strip().lower()
+        agent = CONTROL_AGENTS.get(name, "")
+        if not agent:
+            continue
+        controls_by_agent.setdefault(agent, []).append(name)
+    labels: list[str] = []
+    for raw in entry.get("agents") or []:
+        agent = str(raw or "").strip()
+        if not agent:
+            continue
+        if agent == "qa" and controls_by_agent.get("qa"):
+            labels.append("qa (" + ", ".join(controls_by_agent.pop("qa")) + ")")
+        elif agent not in labels:
+            labels.append(agent)
+    for agent, controls in controls_by_agent.items():
+        if agent == "qa" and controls:
+            label = "qa (" + ", ".join(controls) + ")"
+            if label not in labels:
+                labels.append(label)
+        elif agent not in labels:
+            labels.append(agent)
+    return labels
+
+
 def read_next_agent(project_root: Path) -> str:
     """Prochain agent a lancer manuellement : reprise en attente, puis plan.
 
@@ -529,10 +563,7 @@ def read_next_agent(project_root: Path) -> str:
         if isinstance(item, dict) and item.get("status") == "pending":
             entry = item
     if entry:
-        agents = [str(a) for a in entry.get("agents") or [] if a]
-        controls = [CONTROL_AGENTS.get(str(c).lower(), "")
-                    for c in entry.get("controls") or []]
-        names = agents + [c for c in controls if c and c not in agents]
+        names = next_agent_labels(entry)
         if names:
             return ", ".join(names)
     try:
