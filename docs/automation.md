@@ -202,6 +202,7 @@ Un livrable en appelle son controleur ; une anomalie passe par une seule porte :
 - Le watcher route alors l'etape vers l'agent designe (la decision prime sur l'agent par defaut de `workflow.yaml`) ;
   plusieurs agents decides donnent un lancement chacun.
   `next_agents` d'un rapport de controle (Hadji, Hifadhui, Zawadi) n'est qu'une **suggestion** lue par Lawibrahim.
+- `next_agents` ne contient que des rôles stables (`architect`, `build-front`, `build-back`, `reviewer`, `security`, `qa`) ; le contrôle précis va dans `controls_to_replay` (`review`, `security`, `visual_qa`, `integrated`). L'en-tête `Next agent` affiche `qa (integrated)` ou `qa (visual_qa)` : le rôle réellement lancé reste `qa`.
 - Rejeu : un controle liste dans `controls_to_replay` dont l'ancien verdict est plus ancien que le plan est rejoue une fois
   (ancien verdict ignore), apres que la correction decidee ait ete livree. Un nouveau verdict posterieur au plan
   relance le triage au lieu de rejouer, et rien ne se rejoue plus une fois le controle reexecute.

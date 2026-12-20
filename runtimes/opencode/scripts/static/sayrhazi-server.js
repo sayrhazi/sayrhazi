@@ -7868,6 +7868,7 @@ async function loadActivity() {
       projectSessions: (stats && stats.sessions !== undefined && stats.sessions !== null)
         ? Number(stats.sessions) : undefined,
       projectMessages: statsOk ? Number(stats.messages) : null,
+      daily: (stats && Array.isArray(stats.daily)) ? stats.daily : [],
     };
     var msgCountEl = document.getElementById("activity-message-count");
     if (msgCountEl) {
@@ -8381,7 +8382,14 @@ function activitySessionShare(agents, sessionsByAgent) {
 
 // Heatmap : une ligne par agent, une colonne par jour (N derniers jours),
 // valeur = nombre de sessions créées ce jour-là. Données du projet seulement.
-function activityHeatmapData(agents, sessionsByAgent, nowMs, days) {
+// Clé de jour locale (AAAA-MM-JJ), alignée sur l'agrégat serveur.
+function activityDayKey(ms) {
+  var d = new Date(Number(ms));
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") +
+    "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function activityHeatmapData(agents, sessionsByAgent, nowMs, days, daily) {
   var n = Math.max(1, Number(days) || 14);
   var now = Number(nowMs) || Date.now();
   var dayMs = 24 * 3600 * 1000;
@@ -8394,16 +8402,33 @@ function activityHeatmapData(agents, sessionsByAgent, nowMs, days) {
       day: "2-digit", month: "2-digit",
     }));
   }
+  // Activité réelle par jour et par agent (agrégée côté serveur sur toutes
+  // les sessions) ; repli sur la dernière utilisation des sessions connues.
+  var dailyMap = {};
+  var hasDaily = Array.isArray(daily) && daily.length > 0;
+  (hasDaily ? daily : []).forEach(function (row) {
+    if (!row || !row.day) return;
+    var key = String(row.agent || "") + "|" + String(row.day);
+    dailyMap[key] = (dailyMap[key] || 0) + Number(row.count || 0);
+  });
   var rows = (agents || []).map(function (a) {
     var cells = [];
     for (var j = 0; j < n; j++) cells.push(0);
-    (sessionsByAgent[a.agent_file] || []).forEach(function (s) {
-      // Jour de création de la session.
-      var c = Number(s && s.created) || 0;
-      if (!c || c < start) return;
-      var idx = Math.floor((c - start) / dayMs);
-      if (idx >= 0 && idx < n) cells[idx]++;
-    });
+    if (hasDaily) {
+      for (var k = 0; k < n; k++) {
+        // Midi pour éviter les surprises de changement d'heure.
+        var key = a.agent_file + "|" + activityDayKey(start + k * dayMs + 12 * 3600 * 1000);
+        cells[k] = dailyMap[key] || 0;
+      }
+    } else {
+      (sessionsByAgent[a.agent_file] || []).forEach(function (s) {
+        // Jour d'activité = dernière utilisation de la session.
+        var c = Number((s && (s.updated || s.created))) || 0;
+        if (!c || c < start) return;
+        var idx = Math.floor((c - start) / dayMs);
+        if (idx >= 0 && idx < n) cells[idx]++;
+      });
+    }
     return {
       file: a.agent_file,
       label: a.display_name || a.agent_file,
@@ -8415,14 +8440,15 @@ function activityHeatmapData(agents, sessionsByAgent, nowMs, days) {
   rows.forEach(function (r) {
     r.cells.forEach(function (v) { if (v > max) max = v; });
   });
-  return { labels: labels, rows: rows, max: max };
+  return { labels: labels, rows: rows, max: max, daily: hasDaily };
 }
 
 function renderActivityHeatmap() {
   var el = document.getElementById("activity-heatmap");
   if (!el) return;
   var data = activityHeatmapData(
-    activityData.agents || [], activityData.sessionsByAgent || {}, Date.now(), 14);
+    activityData.agents || [], activityData.sessionsByAgent || {},
+    Date.now(), 14, activityData.daily || []);
   if (!data.rows.length) {
     el.innerHTML = '<div class="activity-empty">Aucune session pour ce projet.</div>';
     return;
@@ -8439,7 +8465,7 @@ function renderActivityHeatmap() {
       '<span class="heatmap-agent" title="' + escAttr(r.label) + '">' + esc(r.monogram) + '</span>' +
       r.cells.map(function (v, i) {
         return '<span class="heatmap-cell heatmap-cell--' + Math.min(4, v) + '" title="' +
-          escAttr(r.label + " · " + data.labels[i] + " : " + v + " session(s) créée(s)") + '">' +
+          escAttr(r.label + " · " + data.labels[i] + " : " + v + " activité(s) ce jour") + '">' +
           (v ? v : "") + '</span>';
       }).join("") +
     '</div>';

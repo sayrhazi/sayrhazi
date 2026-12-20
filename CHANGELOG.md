@@ -1,3 +1,8 @@
+﻿## Unrelease
+
+- Next agent : l'en-tête précise le contrôle QA en attente (`qa (integrated)`, `qa (visual_qa)`) sans changer le rôle lancé ; consigne ajoutée pour que `next_agents` ne contienne que des rôles stables et que le contrôle aille dans `controls_to_replay`.
+- Activité : la heatmap compte les échanges réels par jour et par agent (messages utilisateur agrégés côté serveur sur toutes les sessions, sans nouvelle base), avec repli sur la dernière utilisation des sessions - trois appels du même agent dans une session donnent bien trois activités.
+
 ## 0.20.0 - 2026-12-19
 
 - Services : `stop_service` attend la libération effective du port avant de rendre la main - corrige l'échec intermittent `port_busy` sous Ubuntu en CI.

@@ -2208,6 +2208,18 @@ class TestSession(unittest.TestCase):
                 encoding="utf-8")
             self.assertEqual(m.read_next_agent(root), "reviewer")
             (state / "reprise-state.json").write_text(
+                '{"R-1": {"status": "pending", "agents": [], "controls": ["integrated"]}}',
+                encoding="utf-8")
+            self.assertEqual(m.read_next_agent(root), "qa (integrated)")
+            (state / "reprise-state.json").write_text(
+                '{"R-1": {"status": "pending", "agents": ["qa"], "controls": ["visual_qa"]}}',
+                encoding="utf-8")
+            self.assertEqual(m.read_next_agent(root), "qa (visual_qa)")
+            (state / "reprise-state.json").write_text(
+                '{"R-1": {"status": "pending", "agents": [], "controls": ["review", "integrated"]}}',
+                encoding="utf-8")
+            self.assertEqual(m.read_next_agent(root), "reviewer, qa (integrated)")
+            (state / "reprise-state.json").write_text(
                 '{"R-1": {"status": "done", "agents": ["build-front"]}}', encoding="utf-8")
             self.assertEqual(m.read_next_agent(root), "build-back")
 
@@ -3121,6 +3133,7 @@ class TestChatSessionApi(unittest.TestCase):
             r"^def _opencode_instance_base\(.*?(?=\n^def |\n^class |\Z)",
             r"^def select_message_page\(.*?(?=\n^def |\n^class |\Z)",
             r"^def project_activity_counts\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def project_daily_activity\(.*?(?=\n^def |\n^class |\Z)",
         ]
         for pattern in patterns:
             match = _re.search(pattern, source, _re.S | _re.M)
@@ -3205,6 +3218,31 @@ class TestChatSessionApi(unittest.TestCase):
                        [("m1", "s1"), ("m2", "s1"), ("m3", "s2"), ("m4", "s3")])
         db.commit()
         self.assertEqual(self.ns["project_activity_counts"](db, "C:\\p"), (2, 3))
+
+    def test_activite_quotidienne_par_agent(self):
+        """Compte les échanges (messages user) par jour et par agent."""
+        import sqlite3
+        from datetime import datetime
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE session (id text primary key, directory text, agent text)")
+        db.execute("CREATE TABLE message (session_id text, time_created integer, data text)")
+        db.executemany("INSERT INTO session VALUES (?,?,?)",
+                       [("s1", "C:/p", "ali"), ("s2", "C:/p", "bamse"), ("s3", "C:/autre", "ali")])
+        when = int(datetime(2026, 1, 10, 12, 0).timestamp() * 1000)
+        rows = [
+            ("s1", when, json.dumps({"role": "user"})),
+            ("s1", when + 1000, json.dumps({"role": "user"})),
+            ("s1", when + 2000, json.dumps({"role": "assistant"})),
+            ("s2", when + 3000, json.dumps({"role": "user"})),
+            ("s3", when + 4000, json.dumps({"role": "user"})),
+        ]
+        db.executemany("INSERT INTO message VALUES (?,?,?)", rows)
+        db.commit()
+        got = self.ns["project_daily_activity"](db, "C:\\p")
+        self.assertEqual(got, [
+            {"day": "2026-01-10", "agent": "ali", "count": 2},
+            {"day": "2026-01-10", "agent": "bamse", "count": 1},
+        ])
 
     def test_creation_sans_titre_pour_le_renommage_natif(self):
         """La session est creee par OpenCode, sans titre : l'agent natif
