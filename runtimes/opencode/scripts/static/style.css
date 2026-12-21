@@ -4143,6 +4143,28 @@ td.etat {
 }
 .activity-chart-note[hidden] { display: none; }
 
+/* Chargement des blocs de la page Activité : spinner + libellé. */
+.activity-loading {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3.5rem;
+  padding: 0.75rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+.activity-loading--overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  min-height: 0;
+  background: rgba(15, 23, 42, 0.6);
+  border-radius: 0.35rem;
+}
+
 /* Session inspectée dans le panneau agent. */
 .activity-session-row { cursor: pointer; }
 .activity-session-row--selected {

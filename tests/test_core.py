@@ -2130,6 +2130,40 @@ class TestServices(unittest.TestCase):
             self.assertIn("ne tue jamais un processus", body, agent)
 
 
+class TestWatcherRunningCalls(unittest.TestCase):
+    """Publication des runs watcher pour /activity (JSON lisible + heartbeat)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "watch_work_calls",
+            str(ROOT / "runtimes" / "opencode" / "scripts" / "watch-work.py"))
+        cls.w = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.w)
+
+    def test_publie_lisible_puis_nettoie(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".opencode" / "state").mkdir(parents=True)
+            token = self.w.publish_running_call(
+                root, "T-1", "bamse", "Titre unique", "run-1",
+                stage="review", report="backend.txt", model="opencode/x")
+            path = root / ".opencode" / "state" / "running-calls.json"
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("\n  ", text)  # JSON indenté, pas une seule ligne
+            call = json.loads(text)["calls"][0]
+            self.assertEqual(call["stage"], "review")
+            self.assertEqual(call["report"], "backend.txt")
+            self.assertIn("heartbeat_at", call)
+            premier = call["heartbeat_at"]
+            self.w.touch_running_call(root, token)
+            apres = json.loads(path.read_text(encoding="utf-8"))["calls"][0]["heartbeat_at"]
+            self.assertGreaterEqual(apres, premier)
+            self.w.clear_running_call(root, token)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["calls"], [])
+
+
 class TestState(unittest.TestCase):
     def test_roundtrip(self):
         from state import default_state, load_state, save_state
@@ -3134,6 +3168,8 @@ class TestChatSessionApi(unittest.TestCase):
             r"^def select_message_page\(.*?(?=\n^def |\n^class |\Z)",
             r"^def project_activity_counts\(.*?(?=\n^def |\n^class |\Z)",
             r"^def project_daily_activity\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def session_id_by_title\(.*?(?=\n^def |\n^class |\Z)",
+            r"^def running_calls_snapshot\(.*?(?=\n^def |\n^class |\Z)",
         ]
         for pattern in patterns:
             match = _re.search(pattern, source, _re.S | _re.M)
@@ -3249,6 +3285,46 @@ class TestChatSessionApi(unittest.TestCase):
             {"day": "2026-01-10", "agent": "ali", "count": 2},
             {"day": "2026-01-10", "agent": "bamse", "count": 1},
         ])
+
+    def test_appels_watcher_en_cours(self):
+        """Un appel n'est gardé que si son PID vit et que son âge reste borné."""
+        calls = [
+            {"id": "a", "pid": 1, "started_at": 1000},
+            {"id": "b", "pid": 2, "started_at": 1000},
+            {"id": "c", "pid": 3, "started_at": 1000},
+        ]
+        alive = {1: True, 2: False, 3: True}
+        got = self.ns["running_calls_snapshot"](
+            calls, 2000, 1000, lambda pid: alive.get(pid, False))
+        self.assertEqual([c["id"] for c in got], ["a", "c"])
+        got2 = self.ns["running_calls_snapshot"](
+            calls, 1000 + 1000 + 600001, 1000, lambda pid: True)
+        self.assertEqual(got2, [])
+        # Le heartbeat récent garde un run long ; un heartbeat figé le périmise.
+        calls_hb = [
+            {"id": "a", "pid": 1, "started_at": 1000, "heartbeat_at": 5000},
+            {"id": "b", "pid": 1, "started_at": 1000, "heartbeat_at": 1000},
+        ]
+        got3 = self.ns["running_calls_snapshot"](
+            calls_hb, 1000 + 1000 + 600001, 1000, lambda pid: True)
+        self.assertEqual([c["id"] for c in got3], ["a"])
+
+    def test_session_par_titre(self):
+        """L'association watcher -> session se fait par titre exact et projet."""
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "o.db"
+            db = sqlite3.connect(str(path))
+            db.execute("CREATE TABLE session (id text primary key, directory text, title text)")
+            db.execute("INSERT INTO session VALUES ('s1','C:/p','Titre unique')")
+            db.commit()
+            db.close()
+            self.assertEqual(
+                self.ns["session_id_by_title"](path, "C:\\p", "Titre unique"), "s1")
+            self.assertEqual(
+                self.ns["session_id_by_title"](path, "C:/p", "Inconnu"), "")
+            self.assertEqual(
+                self.ns["session_id_by_title"](path, "C:/autre", "Titre unique"), "")
 
     def test_creation_sans_titre_pour_le_renommage_natif(self):
         """La session est creee par OpenCode, sans titre : l'agent natif

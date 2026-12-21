@@ -3,6 +3,10 @@
 - Next agent : l'en-tête précise le contrôle QA en attente (`qa (integrated)`, `qa (visual_qa)`) sans changer le rôle lancé ; consigne ajoutée pour que `next_agents` ne contienne que des rôles stables et que le contrôle aille dans `controls_to_replay`.
 - Activité : la heatmap compte les échanges réels par jour et par agent (messages utilisateur agrégés côté serveur sur toutes les sessions, sans nouvelle base), avec repli sur la dernière utilisation des sessions - trois appels du même agent dans une session donnent bien trois activités.
 - Chat : la pagination s'applique à toutes les sessions - `limit=60` plafonne chaque page quand un seul tour contient des centaines de messages (sinon la session était encore chargée en entier).
+- Activité : les appels du watcher apparaissent en direct - le watcher publie chaque `opencode run` en cours (titre, PID, agent, étape, rapport, modèle) dans un `.opencode/state/running-calls.json` lisible (JSON indenté) avec heartbeat pendant le run, le serveur associe la session par titre exact et /activity la fusionne avec un badge `watcher` (ligne « association… » tant que la session n'est pas retrouvée, alerte si le heartbeat est figé), y compris dans les cartes et graphiques par agent. Aucune exécution n'est modifiée.
+- Activité : un agent appelé par le watcher passe actif immédiatement sur sa carte (même avant l'association de session), et le rafraîchissement ne reconstruit plus l'interface à chaque heartbeat.
+- Activité : à l'ouverture, l'agent en cours est sélectionné par défaut même s'il a été lancé par le watcher (le run watcher le plus récent compte comme actif), comme pour un appel manuel.
+- Activité : chaque bloc chargé en asynchrone (graphiques du projet et de l'agent, sessions de l'agent, aperçu de trace, heatmap) affiche un placeholder `spinner + Chargement en cours…` tant que ses données ne sont pas arrivées, au premier chargement et au changement d'agent ; les rafraîchissements qui ont déjà du contenu ne clignotent pas.
 
 ## 0.20.0 - 2026-12-19
 

@@ -224,7 +224,11 @@ Sources :
 - `message.part.updated` / `part` du flux de la session ouverte ;
 - `/api/chat/session-status` à l'ouverture et à la reconnexion ;
 - `/api/chat/session/:id/pending` pour les badges ;
-- `/api/chat/session/:id/info` pour l'usage.
+- `/api/chat/session/:id/info` pour l'usage ;
+- `/api/chat/watcher-calls` (poll 5 s) : appels `opencode run` publiés par le
+  watcher (JSON indenté, heartbeat, étape/rapport/modèle), associés à leur
+  session par titre exact (badge `watcher`, « association… » tant que la
+  session n'est pas retrouvée, alerte si le heartbeat est figé).
 
 Contraintes :
 

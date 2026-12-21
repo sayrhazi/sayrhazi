@@ -2015,5 +2015,68 @@ function resetChatState() {
     vm.runInContext("traceCounts.all === traceCounts.thinking + traceCounts.tools"
       + " + traceCounts.errors + traceCounts.requests + traceCounts.text", ctx), true);
 
+  // 44. Appels watcher : fusion dans les sessions actives sans doublon.
+  vm.runInContext(`
+    activityData = { agents: [], sessionsByAgent: {}, statuses: {}, pendingBySession: {},
+      watcherCalls: [
+        { session_id: 'ws1', agent: 'bamse', title: 'Run Bamse', started_at: 1000 },
+        { session_id: '', agent: 'hadji', title: 'Run Hadji', started_at: 2000 },
+        { session_id: 'ws2', agent: 'zawadi', title: 'Run Zawadi', started_at: 3000,
+          last_seen: 3000, stale: true },
+      ] };
+    globalThis.__mergedRows = activityDisplayRows([
+      { sessionID: 'ws1', agentFile: 'bamse', title: 'Session Bamse', status: 'busy',
+        pendingPermission: 0, pendingQuestion: 0, subagentCount: 0 },
+    ]);
+  `, ctx);
+  check("fusion watcher : pas de doublon", vm.runInContext("__mergedRows.length", ctx), 3);
+  check("fusion watcher : session existante marquee",
+    vm.runInContext("__mergedRows[0].source", ctx), "watcher");
+  check("fusion watcher : association en attente",
+    vm.runInContext("__mergedRows[1].associationPending", ctx), true);
+  check("fusion watcher : alerte inactivite",
+    vm.runInContext("__mergedRows[2].alerts.join(',')", ctx), "stale");
+  vm.runInContext(`
+    activityData = { agents: [], sessionsByAgent: { bamse: [{ session: 's1' }] },
+      statuses: {}, pendingBySession: {},
+      watcherCalls: [
+        { session_id: 's1', agent: 'bamse', title: 'Run', started_at: 5 },
+        { session_id: 's2', agent: 'bamse', title: 'Run 2', started_at: 6 },
+      ] };
+    globalThis.__mergedSessions = activityMergedSessions();
+    globalThis.__mergedStatuses = activityMergedStatuses();
+  `, ctx);
+  check("sessions fusionnees : dedupe",
+    vm.runInContext("__mergedSessions.bamse.length", ctx), 2);
+  check("sessions fusionnees : watcher ajoute",
+    vm.runInContext("__mergedSessions.bamse[0].session", ctx), "s2");
+  check("statuts fusionnes : busy",
+    vm.runInContext("__mergedStatuses.s2.type", ctx), "busy");
+  check("signature watcher stable au heartbeat",
+    vm.runInContext("activityCallsSignature([{ id: 'a', session_id: 's1', stale: false, heartbeat_at: 1 }])"
+      + " === activityCallsSignature([{ id: 'a', session_id: 's1', stale: false, heartbeat_at: 99 }])", ctx),
+    true);
+  check("signature watcher change avec la session",
+    vm.runInContext("activityCallsSignature([{ id: 'a', session_id: '' }])"
+      + " !== activityCallsSignature([{ id: 'a', session_id: 's1' }])", ctx), true);
+  vm.runInContext(`
+    activityData = { agents: [{ agent_file: 'ali', display_name: 'Ali' }],
+      sessionsByAgent: {}, statuses: {}, pendingBySession: {},
+      watcherCalls: [{ id: 'c1', agent: 'ali', session_id: '' }] };
+    renderActivityAgentCards();
+  `, ctx);
+  check("carte agent active avant association",
+    activityAgentCardsEl.innerHTML.indexOf("1 active") >= 0, true);
+  check("agent par defaut : actif manuel",
+    ctx.activityDefaultAgent(["lawibrahim", "ali"], [{ agentFile: "lawibrahim" }], []), "lawibrahim");
+  check("agent par defaut : watcher le plus recent",
+    ctx.activityDefaultAgent(["lawibrahim", "ali"], [],
+      [{ agent: "lawibrahim", started_at: 1 }, { agent: "ali", started_at: 2 }]), "ali");
+  check("agent par defaut : repli premier agent",
+    ctx.activityDefaultAgent(["lawibrahim", "ali"], [], []), "lawibrahim");
+  check("agent par defaut : watcher inconnu ignore",
+    ctx.activityDefaultAgent(["lawibrahim", "ali"], [], [{ agent: "build", started_at: 2 }]),
+    "lawibrahim");
+
   console.log(process.exitCode ? "ECHEC" : "OK : simulation front-end validee");
 })();
