@@ -2169,6 +2169,40 @@ def project_daily_activity(db, directory: str) -> list:
             for day, agent, n in cur.fetchall()]
 
 
+def session_id_by_title(db_path, directory: str, title: str) -> str:
+    """ID de la session OpenCode dont le titre exact correspond, ou ""."""
+    if not db_path or not title:
+        return ""
+    try:
+        import sqlite3
+        db = sqlite3.connect("file:" + str(db_path) + "?mode=ro", uri=True, timeout=5)
+        try:
+            row = db.execute(
+                "SELECT id FROM session WHERE directory = ? AND title = ? LIMIT 1",
+                (str(directory or "").replace("\\", "/"), str(title))).fetchone()
+        finally:
+            db.close()
+        return str(row[0]) if row and row[0] else ""
+    except Exception:
+        return ""
+
+
+def running_calls_snapshot(calls, now_ms: int, timeout_ms: int, is_alive) -> list:
+    """Appels watcher encore vivants : PID vivant et dernier signe sous le timeout + marge."""
+    out = []
+    for call in calls or []:
+        if not isinstance(call, dict):
+            continue
+        pid = int(call.get("pid") or 0)
+        last_seen = int(call.get("heartbeat_at") or call.get("started_at") or 0)
+        if not is_alive(pid):
+            continue
+        if last_seen and now_ms - last_seen > timeout_ms + 600000:
+            continue
+        out.append(call)
+    return out
+
+
 def session_hourly_activity(db, session_id: str) -> list:
     """[[heure_ms, nombre_de_parts], …] sur toute la session.
 
@@ -2322,6 +2356,9 @@ class ServerHandler(_mod.Handler):
             return
         if self.path == "/api/chat/activity-stats":
             self._handle_chat_activity_stats()
+            return
+        if self.path == "/api/chat/watcher-calls":
+            self._handle_chat_watcher_calls()
             return
         if self.path == "/api/chat/event":
             self._handle_chat_event()
@@ -3094,6 +3131,56 @@ class ServerHandler(_mod.Handler):
             return
         self._send_json({"ok": True, "sessions": sessions, "messages": messages,
                          "daily": daily})
+
+    def _handle_chat_watcher_calls(self) -> None:
+        """GET /api/chat/watcher-calls - runs `opencode run` lancés par le watcher.
+
+        Le watcher publie ses appels dans `.opencode/state/running-calls.json`
+        (titre unique, PID). On associe ensuite chaque titre à sa session
+        OpenCode - jamais de supposition par récence - et on écarte les entrées
+        périmées (PID mort ou âge au-delà du timeout d'appel).
+        """
+        root = Path(ServerHandler.project_root or ".")
+        path = root / ".opencode" / "state" / "running-calls.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            data = {}
+        calls = data.get("calls") if isinstance(data, dict) else []
+        now = int(time.time() * 1000)
+        try:
+            timeout_ms = int(_ww.call_timeout(root) * 1000)
+        except Exception:
+            timeout_ms = 3600 * 1000
+        snapshot = running_calls_snapshot(calls, now, timeout_ms, _mod._pid_alive)
+        db_path = opencode_db_path()
+        directory = str(root)
+        out = []
+        for call in snapshot:
+            sid = str(call.get("session_id") or "")
+            title = str(call.get("title") or "")
+            if not sid and title:
+                sid = session_id_by_title(db_path, directory, title)
+            last_seen = int(call.get("heartbeat_at") or call.get("started_at") or 0)
+            out.append({
+                "id": str(call.get("id") or ""),
+                "run_id": str(call.get("run_id") or ""),
+                "task_id": str(call.get("task_id") or ""),
+                "agent": str(call.get("agent") or ""),
+                "title": title,
+                "pid": int(call.get("pid") or 0),
+                "started_at": int(call.get("started_at") or 0),
+                "heartbeat_at": int(call.get("heartbeat_at") or 0),
+                "last_seen": last_seen,
+                # Un heartbeat trop vieux signale un run bloqué (pas un arrêt).
+                "stale": bool(last_seen and now - last_seen > 120000),
+                "stage": str(call.get("stage") or ""),
+                "report": str(call.get("report") or ""),
+                "model": str(call.get("model") or ""),
+                "session_id": sid,
+                "age_ms": max(0, now - last_seen),
+            })
+        self._send_json({"ok": True, "calls": out})
 
     def _handle_chat_find_file(self) -> None:
         """GET /api/chat/find-file?query=<q>&type=file|directory&limit=<n> - autocomplétion @.

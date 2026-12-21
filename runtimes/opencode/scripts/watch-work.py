@@ -1821,6 +1821,86 @@ def _iso_now() -> str:
     return datetime.now().astimezone().replace(microsecond=0).isoformat()
 
 
+# --- Appels watcher en cours, publiés pour /activity -------------------------
+# Un run `opencode run` est un processus séparé : le serveur OpenCode ne connaît
+# pas son statut. Le watcher publie donc ce qu'il a lancé (titre unique, PID),
+# et Sayrhazi associe ensuite la session OpenCode par son titre.
+
+_RUNNING_CALLS_LOCK = threading.Lock()
+
+
+def running_calls_path(project_root: Path) -> Path:
+    return project_root / ".opencode" / "state" / "running-calls.json"
+
+
+def read_running_calls(project_root: Path) -> list:
+    try:
+        data = json.loads(running_calls_path(project_root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    calls = data.get("calls") if isinstance(data, dict) else None
+    return calls if isinstance(calls, list) else []
+
+
+def write_running_calls(project_root: Path, calls: list) -> None:
+    path = running_calls_path(project_root)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
+        # JSON lisible (une entrée par bloc) plutôt qu'une seule ligne.
+        tmp.write_text(json.dumps({"calls": calls}, ensure_ascii=False, indent=2) + "\n",
+                       encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def publish_running_call(project_root: Path, task_id: str, agent_file: str,
+                         title: str, run_id: str, session_id: str = "",
+                         stage: str = "", report: str = "", model: str = "") -> str:
+    """Enregistre un appel watcher en cours ; retourne son jeton de nettoyage."""
+    token = f"{run_id}:{os.getpid()}:{threading.get_ident()}"
+    now = int(time.time() * 1000)
+    entry = {
+        "id": token, "run_id": str(run_id), "task_id": str(task_id),
+        "agent": str(agent_file), "title": str(title), "pid": os.getpid(),
+        "started_at": now, "heartbeat_at": now,
+        "session_id": str(session_id or ""),
+        "stage": str(stage or ""), "report": str(report or ""),
+        "model": str(model or ""),
+    }
+    with _RUNNING_CALLS_LOCK:
+        calls = [c for c in read_running_calls(project_root)
+                 if isinstance(c, dict) and c.get("id") != token]
+        calls.append(entry)
+        write_running_calls(project_root, calls)
+    return token
+
+
+def touch_running_call(project_root: Path, token: str) -> None:
+    """Met à jour le heartbeat de l'appel (le processus travaille encore)."""
+    if not token:
+        return
+    with _RUNNING_CALLS_LOCK:
+        calls = read_running_calls(project_root)
+        changed = False
+        for call in calls:
+            if isinstance(call, dict) and call.get("id") == token:
+                call["heartbeat_at"] = int(time.time() * 1000)
+                changed = True
+        if changed:
+            write_running_calls(project_root, calls)
+
+
+def clear_running_call(project_root: Path, token: str) -> None:
+    if not token:
+        return
+    with _RUNNING_CALLS_LOCK:
+        calls = [c for c in read_running_calls(project_root)
+                 if not (isinstance(c, dict) and c.get("id") == token)]
+        write_running_calls(project_root, calls)
+
+
 def watcher_state_path(project_root: Path) -> Path:
     return project_root / ".opencode" / "state" / "watcher-state.yaml"
 
@@ -2171,9 +2251,15 @@ def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, 
     log(call + "...")
     stop_tick = threading.Event()
 
+    call_token = publish_running_call(project_root, task_id, agent_file, title, run_id,
+                                      session_id=session_id_to_use or "",
+                                      stage=str(stage.get("id") or ""),
+                                      report=output_report, model=full_model)
+
     def tick() -> None:
         while not stop_tick.wait(TICK_SECONDS):
             touch_lock(project_root)
+            touch_running_call(project_root, call_token)
             log(f"{agent_file} en cours... {format_duration(time.time() - start)} ecoulees ({task_id})")
 
     ticker = threading.Thread(target=tick, daemon=True)
@@ -2185,26 +2271,29 @@ def trigger_stage(project_root: Path, stage: dict, task_id: str) -> Tuple[bool, 
                            timeout=timeout_s)
 
     try:
-        result = _invoke()
-    except FileNotFoundError:
-        log("ERREUR : commande 'opencode' introuvable.")
-        stop_tick.set()
-        ticker.join()
-        return False, "opencode_missing"
-    except subprocess.TimeoutExpired:
-        log(f"ERREUR : timeout {timeout_s}s sur appel {agent_file} ({task_id}, {format_duration(time.time() - start)} ecoulees).")
-        stop_tick.set()
-        ticker.join()
-        if output_verified(project_root, output_report, task_id):
-            log(f"{output_report} produit malgré le timeout (processus bloqué après écriture).")
-            journal(project_root, f"{output_report} produit malgré le timeout pour {task_id}.")
-            return True, "ok"
-        return False, "timeout"
-    except Exception as exc:
-        log(f"ERREUR inattendue : {exc}")
-        stop_tick.set()
-        ticker.join()
-        return False, "other"
+        try:
+            result = _invoke()
+        except FileNotFoundError:
+            log("ERREUR : commande 'opencode' introuvable.")
+            stop_tick.set()
+            ticker.join()
+            return False, "opencode_missing"
+        except subprocess.TimeoutExpired:
+            log(f"ERREUR : timeout {timeout_s}s sur appel {agent_file} ({task_id}, {format_duration(time.time() - start)} ecoulees).")
+            stop_tick.set()
+            ticker.join()
+            if output_verified(project_root, output_report, task_id):
+                log(f"{output_report} produit malgré le timeout (processus bloqué après écriture).")
+                journal(project_root, f"{output_report} produit malgré le timeout pour {task_id}.")
+                return True, "ok"
+            return False, "timeout"
+        except Exception as exc:
+            log(f"ERREUR inattendue : {exc}")
+            stop_tick.set()
+            ticker.join()
+            return False, "other"
+    finally:
+        clear_running_call(project_root, call_token)
     stop_tick.set()
     ticker.join()
 
