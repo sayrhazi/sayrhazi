@@ -1257,8 +1257,6 @@ function renderMentionHighlight() {
     last = match.index + match[0].length;
   }
   html += esc(value.slice(last));
-  // White-space conservé pour un wrap identique au textarea
-  html = html.replace(/\n$/, "\n");
   code.innerHTML = html;
   pre.scrollTop = input.scrollTop;
   pre.scrollLeft = input.scrollLeft;
@@ -3787,18 +3785,22 @@ function injectInterruptionFooter(sessionId) {
   if (last) {
     var foot = last.querySelector(".agent-block-foot");
     if (foot) {
-      foot.innerHTML = text;
+      foot.textContent = text;
     } else {
       var wrapper = document.createElement("div");
-      wrapper.innerHTML = '<div class="agent-block-foot">' + text + '</div>';
-      last.appendChild(wrapper.firstElementChild);
+      wrapper.className = "agent-block-foot";
+      wrapper.textContent = text;
+      last.appendChild(wrapper);
     }
     return;
   }
   // Aucun bloc agent : on ajoute un bloc minimal avec le pied seul.
   var div = document.createElement("div");
   div.className = "chat-message agent";
-  div.innerHTML = '<div class="agent-block-foot">' + text + '</div>';
+  var standaloneFoot = document.createElement("div");
+  standaloneFoot.className = "agent-block-foot";
+  standaloneFoot.textContent = text;
+  div.appendChild(standaloneFoot);
   conv.appendChild(div);
   scrollChatToBottom();
 }
