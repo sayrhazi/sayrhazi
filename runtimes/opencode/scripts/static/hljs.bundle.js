@@ -1,5 +1,5 @@
 /*!
- * hljs.bundle.js - highlight.js 11.12.0 (BSD-3-Clause)
+ * hljs.bundle.js - highlight.js 11.13.0 (BSD-3-Clause)
  * Bundle navigateur genere par engine/build-hljs-bundle.js (core + 38 langages).
  * Ne pas editer a la main : regenerer avec node engine/build-hljs-bundle.js.
  */
@@ -19,41 +19,6 @@
   (function () {
     var module = { exports: {} };
     var exports = module.exports;
-/* eslint-disable no-multi-assign */
-
-function deepFreeze(obj) {
-  if (obj instanceof Map) {
-    obj.clear =
-      obj.delete =
-      obj.set =
-        function () {
-          throw new Error('map is read-only');
-        };
-  } else if (obj instanceof Set) {
-    obj.add =
-      obj.clear =
-      obj.delete =
-        function () {
-          throw new Error('set is read-only');
-        };
-  }
-
-  // Freeze self
-  Object.freeze(obj);
-
-  Object.getOwnPropertyNames(obj).forEach((name) => {
-    const prop = obj[name];
-    const type = typeof prop;
-
-    // Freeze prop if it is an object or function and also not already frozen
-    if ((type === 'object' || type === 'function') && !Object.isFrozen(prop)) {
-      deepFreeze(prop);
-    }
-  });
-
-  return obj;
-}
-
 /** @typedef {import('highlight.js').CallbackResponse} CallbackResponse */
 /** @typedef {import('highlight.js').CompiledMode} CompiledMode */
 /** @implements CallbackResponse */
@@ -109,6 +74,23 @@ function inherit$1(original, ...objects) {
     }
   });
   return /** @type {T} */ (result);
+}
+
+/**
+ * @template T
+ * @param {T} obj
+ * @returns {T}
+ */
+function deepFreeze(obj) {
+  if (obj === null || typeof obj !== "object" || Object.isFrozen(obj)) {
+    return obj;
+  }
+  Object.freeze(obj);
+  for (const name of Object.getOwnPropertyNames(obj)) {
+    // @ts-ignore
+    deepFreeze(obj[name]);
+  }
+  return obj;
 }
 
 /**
@@ -1574,7 +1556,7 @@ function expandOrCloneMode(mode) {
   return mode;
 }
 
-var version = "11.12.0";
+var version = "11.13.0";
 
 class HTMLInjectionError extends Error {
   constructor(reason, html) {
@@ -1608,6 +1590,7 @@ https://highlightjs.org/
 @typedef {import('highlight.js/private').EnhancedMatch} EnhancedMatch
 @typedef {import('highlight.js/private').AnnotatedError} AnnotatedError
 @typedef {import('highlight.js').AutoHighlightResult} AutoHighlightResult
+@typedef {import('highlight.js').HighlightAllOptions} HighlightAllOptions
 @typedef {import('highlight.js').HighlightOptions} HighlightOptions
 @typedef {import('highlight.js').HighlightResult} HighlightResult
 */
@@ -1706,7 +1689,7 @@ const HLJS = function(hljs) {
    * @property {number} relevance - the relevance score
    * @property {string} value - the highlighted HTML code
    * @property {string} code - the original raw code
-   * @property {CompiledMode} top - top of the current mode stack
+   * @property {CompiledMode[]} top - mode stack (continuation)
    * @property {boolean} illegal - indicates whether any illegal matches were found
   */
   function highlight(codeOrLanguageName, optionsOrCode, ignoreIllegals) {
@@ -1756,9 +1739,9 @@ const HLJS = function(hljs) {
    * @param {string} languageName - the language to use for highlighting
    * @param {string} codeToHighlight - the code to highlight
    * @param {boolean?} [ignoreIllegals] - whether to ignore illegal matches, default is to bail
-   * @param {CompiledMode?} [continuation] - current continuation mode, if any
-   * @returns {HighlightResult} - result of the highlight operation
-  */
+    * @param {CompiledMode[]?} [continuation] - mode stack to resume, if any
+    * @returns {HighlightResult} - result of the highlight operation
+   */
   function _highlight(languageName, codeToHighlight, ignoreIllegals, continuation) {
     const keywordHits = Object.create(null);
 
@@ -1823,7 +1806,7 @@ const HLJS = function(hljs) {
           return;
         }
         result = _highlight(top.subLanguage, modeBuffer, true, continuations[top.subLanguage]);
-        continuations[top.subLanguage] = /** @type {CompiledMode} */ (result._top);
+        continuations[top.subLanguage] = /** @type {CompiledMode[]} */ (result._top);
       } else {
         result = highlightAuto(modeBuffer, top.subLanguage.length ? top.subLanguage : null);
       }
@@ -1901,17 +1884,19 @@ const HLJS = function(hljs) {
         }
       }
 
-      top = Object.create(mode, { parent: { value: top } });
+      modeStack.push(mode);
+      top = mode;
       return top;
     }
 
     /**
-     * @param {CompiledMode } mode - the mode to potentially end
+     * @param {number} stackIndex - index in modeStack of the mode to potentially end
      * @param {RegExpMatchArray} match - the latest match
      * @param {string} matchPlusRemainder - match plus remainder of content
-     * @returns {CompiledMode | void} - the next mode, or if void continue on in current mode
+     * @returns {number | null} - stack index of mode to close through, or null to continue
      */
-    function endOfMode(mode, match, matchPlusRemainder) {
+    function endOfMode(stackIndex, match, matchPlusRemainder) {
+      const mode = modeStack[stackIndex];
       let matched = startsWith(mode.endRe, matchPlusRemainder);
 
       if (matched) {
@@ -1922,17 +1907,18 @@ const HLJS = function(hljs) {
         }
 
         if (matched) {
-          while (mode.endsParent && mode.parent) {
-            mode = mode.parent;
+          while (modeStack[stackIndex].endsParent && stackIndex > 0) {
+            stackIndex--;
           }
-          return mode;
+          return stackIndex;
         }
       }
       // even if on:end fires an `ignore` it's still possible
       // that we might trigger the end node because of a parent mode
-      if (mode.endsWithParent) {
-        return endOfMode(mode.parent, match, matchPlusRemainder);
+      if (mode.endsWithParent && stackIndex > 0) {
+        return endOfMode(stackIndex - 1, match, matchPlusRemainder);
       }
+      return null;
     }
 
     /**
@@ -1997,9 +1983,10 @@ const HLJS = function(hljs) {
       const lexeme = match[0];
       const matchPlusRemainder = codeToHighlight.substring(match.index);
 
-      const endMode = endOfMode(top, match, matchPlusRemainder);
-      if (!endMode) { return NO_MATCH; }
+      const endIndex = endOfMode(modeStack.length - 1, match, matchPlusRemainder);
+      if (endIndex === null) { return NO_MATCH; }
 
+      const endMode = modeStack[endIndex];
       const origin = top;
       if (top.endScope && top.endScope._wrap) {
         processBuffer();
@@ -2018,15 +2005,17 @@ const HLJS = function(hljs) {
           modeBuffer = lexeme;
         }
       }
-      do {
+      // pop through endMode (leave its parent on top)
+      while (modeStack.length > endIndex) {
         if (top.scope) {
           emitter.closeNode();
         }
         if (!top.skip && !top.subLanguage) {
           relevance += top.relevance;
         }
-        top = top.parent;
-      } while (top !== endMode.parent);
+        modeStack.pop();
+        top = modeStack[modeStack.length - 1];
+      }
       if (endMode.starts) {
         startNewMode(endMode.starts, match);
       }
@@ -2034,13 +2023,13 @@ const HLJS = function(hljs) {
     }
 
     function processContinuations() {
-      const list = [];
-      for (let current = top; current !== language; current = current.parent) {
-        if (current.scope) {
-          list.unshift(current.scope);
+      // reopen scopes for modes above the language root (index 0)
+      for (let i = 1; i < modeStack.length; i++) {
+        const scope = modeStack[i].scope;
+        if (scope) {
+          emitter.openNode(scope);
         }
       }
-      list.forEach(item => emitter.openNode(item));
     }
 
     /** @type {{type?: MatchType, index?: number, rule?: Mode}}} */
@@ -2137,9 +2126,11 @@ const HLJS = function(hljs) {
 
     const md = compileLanguage(language);
     let result = '';
+    /** @type {CompiledMode[]} */
+    const modeStack = continuation ? continuation.slice() : [md];
     /** @type {CompiledMode} */
-    let top = continuation || md;
-    /** @type Record<string,CompiledMode> */
+    let top = modeStack[modeStack.length - 1];
+    /** @type Record<string,CompiledMode[]> */
     const continuations = {}; // keep continuations for sub-languages
     const emitter = new options.__emitter(options);
     processContinuations();
@@ -2187,7 +2178,7 @@ const HLJS = function(hljs) {
         relevance,
         illegal: false,
         _emitter: emitter,
-        _top: top
+        _top: modeStack
       };
     } catch (err) {
       if (err.message && err.message.includes('Illegal')) {
@@ -2213,7 +2204,7 @@ const HLJS = function(hljs) {
           relevance: 0,
           errorRaised: err,
           _emitter: emitter,
-          _top: top
+          _top: modeStack
         };
       } else {
         throw err;
@@ -2233,7 +2224,7 @@ const HLJS = function(hljs) {
       value: escape(code),
       illegal: false,
       relevance: 0,
-      _top: PLAINTEXT_LANGUAGE,
+      _top: [PLAINTEXT_LANGUAGE],
       _emitter: new options.__emitter(options)
     };
     result._emitter.addText(code);
@@ -2395,16 +2386,20 @@ const HLJS = function(hljs) {
   let wantsHighlight = false;
 
   /**
-   * auto-highlights all pre>code elements on the page
+   * auto-highlights all pre>code elements on the page (or within a given root)
+   *
+   * @param {HighlightAllOptions} [userOptions]
    */
-  function highlightAll() {
+  function highlightAll(userOptions) {
+    const root = (userOptions && userOptions.root) || document;
+
     function boot() {
       // if a highlight was requested before DOM was loaded, do now
-      highlightAll();
+      highlightAll(userOptions);
     }
 
     // if we are called too early in the loading process
-    if (document.readyState === "loading") {
+    if (root === document && document.readyState === "loading") {
       // make sure the event listener is only added once
       if (!wantsHighlight) {
         window.addEventListener('DOMContentLoaded', boot, false);
@@ -2413,7 +2408,7 @@ const HLJS = function(hljs) {
       return;
     }
 
-    const blocks = document.querySelectorAll(options.cssSelector);
+    const blocks = root.querySelectorAll(options.cssSelector);
     blocks.forEach(highlightElement);
   }
 
@@ -2843,7 +2838,10 @@ function javascript(hljs) {
         nextChar === "<" ||
         // the , gives away that this is not HTML
         // `<T, A extends keyof T, V>`
-        nextChar === ","
+        nextChar === "," ||
+        // the [ gives away that this is a type assertion, not HTML
+        // `<string[]>`
+        nextChar === "["
         ) {
         response.ignoreMatch();
         return;
@@ -3023,6 +3021,7 @@ function javascript(hljs) {
       hljs.C_LINE_COMMENT_MODE
     ]
   };
+  const VALUE_START_RE = '(' + hljs.RE_STARTERS_RE + '|\\b(case|return|throw)\\b)\\s*';
   const SUBST_INTERNALS = [
     hljs.APOS_STRING_MODE,
     hljs.QUOTE_STRING_MODE,
@@ -3045,7 +3044,15 @@ function javascript(hljs) {
       end: /\}/,
       keywords: KEYWORDS$1,
       contains: [
-        "self"
+        "self",
+        COMMENT,
+        { match: /\+\+|--/, skip: true }, // a slash after a postfix operator is division
+        { // A regexp in value position can itself contain // or /*.
+          begin: regex.concat(VALUE_START_RE, /(?=\/)/),
+          end: /(?=\S)/,
+          keywords: 'return throw case',
+          contains: [COMMENT, hljs.inherit(hljs.REGEXP_MODE, { endsParent: true })]
+        }
       ].concat(SUBST_INTERNALS)
     });
   const SUBST_AND_COMMENTS = [].concat(COMMENT, SUBST.contains);
@@ -3112,8 +3119,8 @@ function javascript(hljs) {
     regex.either(
       // Hard coded exceptions
       /\bJSON/,
-      // Float32Array, OutT
-      /\b[A-Z][a-z]+([A-Z][a-z]*|\d)*/,
+      // Float32Array, OutT, Si18n
+      /\b[A-Z][a-z]+([A-Z][a-z]*|\d[a-z]+|\d)*/,
       // CSSFactory, CSSFactoryT
       /\b[A-Z]{2,}([A-Z][a-z]+|\d)+([A-Z][a-z]*)*/,
       // FPs, FPsT
@@ -3123,7 +3130,7 @@ function javascript(hljs) {
       // BLAH
       // this will be flagged as a UPPER_CASE_CONSTANT instead
     ),
-    className: "title.class",
+    scope: "title.class",
     keywords: {
       _: [
         // se we still get relevance credit for JS library classes
@@ -3135,9 +3142,10 @@ function javascript(hljs) {
 
   const USE_STRICT = {
     label: "use_strict",
-    className: 'meta',
+    scope: 'meta',
     relevance: 10,
-    begin: /^\s*['"]use (strict|asm)['"]/
+    // whitespace on the directive's own line only, never across a line break (#4582)
+    match: /^[^\S\r\n\u2028\u2029]*['"]use (strict|asm)['"]/
   };
 
   const FUNCTION_DEFINITION = {
@@ -3252,7 +3260,7 @@ function javascript(hljs) {
     aliases: ['js', 'jsx', 'mjs', 'cjs'],
     keywords: KEYWORDS$1,
     // this will be extended by TypeScript
-    exports: { PARAMS_CONTAINS, CLASS_REFERENCE },
+    exports: { PARAMS_CONTAINS, CLASS_REFERENCE, TEMPLATE_STRING },
     illegal: /#(?![$_A-Za-z])/,
     contains: [
       hljs.SHEBANG({
@@ -3279,7 +3287,7 @@ function javascript(hljs) {
       },
       FUNCTION_VARIABLE,
       { // "value" container
-        begin: '(' + hljs.RE_STARTERS_RE + '|\\b(case|return|throw)\\b)\\s*',
+        begin: VALUE_START_RE,
         keywords: 'return throw case',
         relevance: 0,
         contains: [
@@ -3618,7 +3626,10 @@ function javascript(hljs) {
         nextChar === "<" ||
         // the , gives away that this is not HTML
         // `<T, A extends keyof T, V>`
-        nextChar === ","
+        nextChar === "," ||
+        // the [ gives away that this is a type assertion, not HTML
+        // `<string[]>`
+        nextChar === "["
         ) {
         response.ignoreMatch();
         return;
@@ -3798,6 +3809,7 @@ function javascript(hljs) {
       hljs.C_LINE_COMMENT_MODE
     ]
   };
+  const VALUE_START_RE = '(' + hljs.RE_STARTERS_RE + '|\\b(case|return|throw)\\b)\\s*';
   const SUBST_INTERNALS = [
     hljs.APOS_STRING_MODE,
     hljs.QUOTE_STRING_MODE,
@@ -3820,7 +3832,15 @@ function javascript(hljs) {
       end: /\}/,
       keywords: KEYWORDS$1,
       contains: [
-        "self"
+        "self",
+        COMMENT,
+        { match: /\+\+|--/, skip: true }, // a slash after a postfix operator is division
+        { // A regexp in value position can itself contain // or /*.
+          begin: regex.concat(VALUE_START_RE, /(?=\/)/),
+          end: /(?=\S)/,
+          keywords: 'return throw case',
+          contains: [COMMENT, hljs.inherit(hljs.REGEXP_MODE, { endsParent: true })]
+        }
       ].concat(SUBST_INTERNALS)
     });
   const SUBST_AND_COMMENTS = [].concat(COMMENT, SUBST.contains);
@@ -3887,8 +3907,8 @@ function javascript(hljs) {
     regex.either(
       // Hard coded exceptions
       /\bJSON/,
-      // Float32Array, OutT
-      /\b[A-Z][a-z]+([A-Z][a-z]*|\d)*/,
+      // Float32Array, OutT, Si18n
+      /\b[A-Z][a-z]+([A-Z][a-z]*|\d[a-z]+|\d)*/,
       // CSSFactory, CSSFactoryT
       /\b[A-Z]{2,}([A-Z][a-z]+|\d)+([A-Z][a-z]*)*/,
       // FPs, FPsT
@@ -3898,7 +3918,7 @@ function javascript(hljs) {
       // BLAH
       // this will be flagged as a UPPER_CASE_CONSTANT instead
     ),
-    className: "title.class",
+    scope: "title.class",
     keywords: {
       _: [
         // se we still get relevance credit for JS library classes
@@ -3910,9 +3930,10 @@ function javascript(hljs) {
 
   const USE_STRICT = {
     label: "use_strict",
-    className: 'meta',
+    scope: 'meta',
     relevance: 10,
-    begin: /^\s*['"]use (strict|asm)['"]/
+    // whitespace on the directive's own line only, never across a line break (#4582)
+    match: /^[^\S\r\n\u2028\u2029]*['"]use (strict|asm)['"]/
   };
 
   const FUNCTION_DEFINITION = {
@@ -4027,7 +4048,7 @@ function javascript(hljs) {
     aliases: ['js', 'jsx', 'mjs', 'cjs'],
     keywords: KEYWORDS$1,
     // this will be extended by TypeScript
-    exports: { PARAMS_CONTAINS, CLASS_REFERENCE },
+    exports: { PARAMS_CONTAINS, CLASS_REFERENCE, TEMPLATE_STRING },
     illegal: /#(?![$_A-Za-z])/,
     contains: [
       hljs.SHEBANG({
@@ -4054,7 +4075,7 @@ function javascript(hljs) {
       },
       FUNCTION_VARIABLE,
       { // "value" container
-        begin: '(' + hljs.RE_STARTERS_RE + '|\\b(case|return|throw)\\b)\\s*',
+        begin: VALUE_START_RE,
         keywords: 'return throw case',
         relevance: 0,
         contains: [
@@ -4229,9 +4250,10 @@ function typescript(hljs) {
     contains: [ tsLanguage.exports.CLASS_REFERENCE ]
   };
   const USE_STRICT = {
-    className: 'meta',
+    scope: 'meta',
     relevance: 10,
-    begin: /^\s*['"]use strict['"]/
+    // whitespace on the directive's own line only, never across a line break (#4582)
+    match: /^[^\S\r\n\u2028\u2029]*['"]use strict['"]/
   };
   const TS_SPECIFIC_KEYWORDS = [
     "type",
@@ -4310,6 +4332,34 @@ function typescript(hljs) {
   const functionDeclaration = tsLanguage.contains.find(m => m.label === "func.def");
   functionDeclaration.relevance = 0; // () => {} is more typical in TypeScript
 
+  // function identity<T>(arg: T): T {}
+  // the type parameters sit between the name and the params, so the JS
+  // rule (which expects `(` right after the name) does not match
+  const TYPE_PARAMETERS = {
+    begin: /</,
+    end: />/,
+    keywords: KEYWORDS$1,
+    contains: [
+      // `=>` inside a function type must not close the list
+      { match: /=>/ },
+      // nor a `>` inside a string literal type
+      hljs.APOS_STRING_MODE,
+      hljs.QUOTE_STRING_MODE,
+      tsLanguage.exports.TEMPLATE_STRING,
+      tsLanguage.exports.CLASS_REFERENCE,
+      'self'
+    ]
+  };
+  functionDeclaration.variants.unshift({
+    match: [
+      /function/,
+      /\s+/,
+      IDENT_RE$1,
+      /(?=\s*<)/
+    ]
+  });
+  functionDeclaration.contains.unshift(TYPE_PARAMETERS);
+
   Object.assign(tsLanguage, {
     name: 'TypeScript',
     aliases: [
@@ -4337,6 +4387,15 @@ Category: common
 function python(hljs) {
   const regex = hljs.regex;
   const IDENT_RE = /[\p{XID_Start}_]\p{XID_Continue}*/u;
+  const MODULE_PATH = regex.concat(IDENT_RE, '(?:', /[ \t]*\.[ \t]*/, IDENT_RE, ')*');
+  const IMPORT_FROM = regex.concat(
+    /[ \t]*/,
+    regex.either(
+      regex.concat(/(?:\.[ \t]*)*/, MODULE_PATH, /[ \t]+/),
+      /(?:\.[ \t]*)+/
+    ),
+    /import\b/
+  );
   const RESERVED_WORDS = [
     'and',
     'as',
@@ -4488,8 +4547,16 @@ function python(hljs) {
   };
 
   const PROMPT = {
-    className: 'meta',
-    begin: /^(>>>|\.\.\.) /
+    variants: [
+      {
+        match: [/^[ \t]{0,40}/, />>> /],
+        scope: { 2: 'meta' }
+      },
+      {
+        match: /^\.\.\. /,
+        scope: 'meta'
+      }
+    ]
   };
 
   const SUBST = {
@@ -4500,9 +4567,51 @@ function python(hljs) {
     illegal: /#/
   };
 
+  // format spec after ':' in a replacement field, may hold nested fields
+  const FORMAT_SPEC = {
+    begin: /:/,
+    end: /(?=\})/,
+    contains: []
+  };
+
+  // dict or set literal inside an expression, not a replacement field
+  const BRACES = {
+    begin: /\{/,
+    end: /\}/,
+    keywords: KEYWORDS,
+    contains: []
+  };
+
+  // calls, grouping, slices, and subscripts. A ':' inside these is not a
+  // format spec (walrus, lambda, slice).
+  const PARENS = {
+    begin: /\(/,
+    end: /\)/,
+    keywords: KEYWORDS,
+    contains: []
+  };
+  const BRACKETS = {
+    begin: /\[/,
+    end: /\]/,
+    keywords: KEYWORDS,
+    contains: []
+  };
+
   const LITERAL_BRACKET = {
     begin: /\{\{/,
     relevance: 0
+  };
+
+  // a backslash never escapes `{` in f-strings and t-strings: in `rf"\{x}"`
+  // (or `f"\{x}"`) the brace still opens a replacement field
+  const FSTRING_ESCAPE = {
+    begin: /\\[^{]/
+  };
+
+  // `\N{NAME}` is a named Unicode escape, not a replacement field
+  // (non-raw strings only)
+  const NAMED_UNICODE_ESCAPE = {
+    begin: /\\N\{[^{}\n]*\}/
   };
 
   const STRING = {
@@ -4528,20 +4637,42 @@ function python(hljs) {
         relevance: 10
       },
       {
-        begin: /([fFtT][rR]|[rR][fFtT]|[fFtT])'''/,
+        begin: /[fFtT]'''/,
         end: /'''/,
         contains: [
-          hljs.BACKSLASH_ESCAPE,
+          NAMED_UNICODE_ESCAPE,
+          FSTRING_ESCAPE,
           PROMPT,
           LITERAL_BRACKET,
           SUBST
         ]
       },
       {
-        begin: /([fFtT][rR]|[rR][fFtT]|[fFtT])"""/,
+        begin: /[fFtT]"""/,
         end: /"""/,
         contains: [
-          hljs.BACKSLASH_ESCAPE,
+          NAMED_UNICODE_ESCAPE,
+          FSTRING_ESCAPE,
+          PROMPT,
+          LITERAL_BRACKET,
+          SUBST
+        ]
+      },
+      {
+        begin: /([fFtT][rR]|[rR][fFtT])'''/,
+        end: /'''/,
+        contains: [
+          FSTRING_ESCAPE,
+          PROMPT,
+          LITERAL_BRACKET,
+          SUBST
+        ]
+      },
+      {
+        begin: /([fFtT][rR]|[rR][fFtT])"""/,
+        end: /"""/,
+        contains: [
+          FSTRING_ESCAPE,
           PROMPT,
           LITERAL_BRACKET,
           SUBST
@@ -4566,19 +4697,39 @@ function python(hljs) {
         end: /"/
       },
       {
-        begin: /([fFtT][rR]|[rR][fFtT]|[fFtT])'/,
+        begin: /[fFtT]'/,
         end: /'/,
         contains: [
-          hljs.BACKSLASH_ESCAPE,
+          NAMED_UNICODE_ESCAPE,
+          FSTRING_ESCAPE,
           LITERAL_BRACKET,
           SUBST
         ]
       },
       {
-        begin: /([fFtT][rR]|[rR][fFtT]|[fFtT])"/,
+        begin: /[fFtT]"/,
         end: /"/,
         contains: [
-          hljs.BACKSLASH_ESCAPE,
+          NAMED_UNICODE_ESCAPE,
+          FSTRING_ESCAPE,
+          LITERAL_BRACKET,
+          SUBST
+        ]
+      },
+      {
+        begin: /([fFtT][rR]|[rR][fFtT])'/,
+        end: /'/,
+        contains: [
+          FSTRING_ESCAPE,
+          LITERAL_BRACKET,
+          SUBST
+        ]
+      },
+      {
+        begin: /([fFtT][rR]|[rR][fFtT])"/,
+        end: /"/,
+        contains: [
+          FSTRING_ESCAPE,
           LITERAL_BRACKET,
           SUBST
         ]
@@ -4686,7 +4837,15 @@ function python(hljs) {
       }
     ]
   };
+  FORMAT_SPEC.contains = [ SUBST, NUMBER ];
+  PARENS.contains = [ 'self', BRACKETS, BRACES, STRING, NUMBER, PROMPT ];
+  BRACKETS.contains = [ 'self', PARENS, BRACES, STRING, NUMBER, PROMPT ];
+  BRACES.contains = [ 'self', PARENS, BRACKETS, STRING, NUMBER, PROMPT ];
   SUBST.contains = [
+    FORMAT_SPEC,
+    PARENS,
+    BRACKETS,
+    BRACES,
     STRING,
     NUMBER,
     PROMPT
@@ -4717,6 +4876,37 @@ function python(hljs) {
         relevance: 0
       },
       { match: /\bor\b/, scope: "keyword" },
+      {
+        // Only enter import mode for `from` followed by a module and `import`.
+        // Leave `yield from` and `raise ... from` in expression mode.
+        begin: regex.either(
+          /\bimport\b/,
+          regex.concat(/\bfrom\b/, regex.lookahead(IMPORT_FROM))
+        ),
+        end: /$/,
+        keywords: "from import as",
+        contains: [ hljs.HASH_COMMENT_MODE ]
+      },
+      {
+        match: [
+          /\./,
+          IDENT_RE,
+          /(?=\s*\()/
+        ],
+        scope: {
+          2: "title.function.invoke"
+        }
+      },
+      {
+        match: [
+          /\./,
+          IDENT_RE,
+          /(?!\s*[\(\[])/
+        ],
+        scope: {
+          2: "property"
+        }
+      },
       STRING,
       COMMENT_TYPE,
       hljs.HASH_COMMENT_MODE,
@@ -4771,7 +4961,63 @@ module.exports = python;
   }, "python");
 
   __register(function (module, exports) {
+/**
+ * A CSS escape sequence: a backslash followed either by up to six hex digits
+ * (with an optional single trailing space) or by any one character that is not
+ * a hex digit. Newlines cannot be escaped.
+ *
+ * The hex branches are kept disjoint so the sequence cannot be split more than
+ * one way, which would let the surrounding quantifier backtrack exponentially.
+ * A run of six digits is only taken when a seventh follows, since a hex escape
+ * stops after six; every shorter run has to reach a non-hex character.
+ *
+ * https://www.w3.org/TR/css-syntax-3/#escaping
+ */
+const ESCAPE_RE = '\\\\(?:'
+  // The first six hex digits of a longer run; the seventh belongs to the name.
+  + '[\\da-fA-F]{6}(?=[\\da-fA-F])'
+  // A complete run of one to six hex digits, optionally followed by one space.
+  + '|[\\da-fA-F]{1,6}(?![\\da-fA-F]) ?'
+  // A non-hex escape such as \:; CR and LF cannot follow the backslash.
+  + '|[^\\da-fA-F\\r\\n]'
+  + ')';
+
+/**
+ * Builds a selector name pattern that also accepts CSS escape sequences, so
+ * that names such as `.dark\\:hover\\:bg-sky-500` are matched in one piece
+ * instead of breaking apart at the backslash.
+ *
+ * @param {string} first character class the name may begin with
+ * @param {string} rest character class the remaining characters may use
+ */
+const SELECTOR_IDENT_RE = (first, rest) =>
+  '(?:' + first + '|' + ESCAPE_RE + ')(?:' + rest + '|' + ESCAPE_RE + ')*';
+
+// Longest first. A shorter alternative wins if it is listed earlier (`s` before `svmin`).
+const CSS_LENGTH_UNITS = [
+  'svmin', 'svmax',
+  'lvmin', 'lvmax',
+  'dvmin', 'dvmax',
+  'cqmin', 'cqmax',
+  'vmin', 'vmax',
+  'dpcm', 'dppx',
+  'grad', 'turn',
+  'svw', 'svh', 'svi', 'svb',
+  'lvw', 'lvh', 'lvi', 'lvb',
+  'dvw', 'dvh', 'dvi', 'dvb',
+  'cqw', 'cqh', 'cqi', 'cqb',
+  'rem', 'dpi', 'kHz',
+  'deg', 'rad',
+  'em', 'ex', 'ch',
+  'vw', 'vh', 'vi', 'vb',
+  'cm', 'mm', 'in', 'pt', 'pc', 'px',
+  'Hz', 'ms',
+  '%', 's'
+];
+
 const MODES = (hljs) => {
+  const regex = hljs.regex;
+
   return {
     IMPORTANT: {
       scope: 'meta',
@@ -4790,6 +5036,30 @@ const MODES = (hljs) => {
       className: "built_in",
       begin: /[\w-]+(?=\()/
     },
+    // url() and Less data-uri() take a quoted string or an unquoted URL token.
+    // The name is scoped here so it is not eaten before FUNCTION_DISPATCH, and
+    // the opening parenthesis is consumed but not scoped. Quoted arguments stay
+    // real strings, including data-uri's two-string form. An unquoted token may
+    // contain commas (data URLs). A comma does not start a token, so it stays
+    // plain between data-uri's quoted arguments. The mode also ends at a newline
+    // so a missing ')' cannot consume the next rule.
+    URL_FUNCTION: {
+      begin: [/\b(?:url|data-uri)\b/, /\(/],
+      beginScope: { 1: 'built_in' },
+      end: /\)|\n/,
+      // A missing ')' must not scan into the next rule for a later parenthesis.
+      endsWithParent: true,
+      contains: [
+        hljs.APOS_STRING_MODE,
+        hljs.QUOTE_STRING_MODE,
+        {
+          scope: 'string',
+          // Do not start on a brace; that belongs to the surrounding rule.
+          begin: /[^)\s,'"{}]/,
+          end: /(?=[)\s'"{}])/
+        }
+      ]
+    },
     ATTRIBUTE_SELECTOR_MODE: {
       scope: 'selector-attr',
       begin: /\[/,
@@ -4802,20 +5072,35 @@ const MODES = (hljs) => {
     },
     CSS_NUMBER_MODE: {
       scope: 'number',
-      begin: hljs.NUMBER_RE + '(' +
-        '%|em|ex|ch|rem' +
-        '|vw|vh|vmin|vmax' +
-        '|cm|mm|in|pt|pc|px' +
-        '|deg|grad|rad|turn' +
-        '|s|ms' +
-        '|Hz|kHz' +
-        '|dpi|dpcm|dppx' +
-        ')?',
+      begin: regex.concat(
+        hljs.NUMBER_RE,
+        regex.optional(regex.either(...CSS_LENGTH_UNITS))
+      )
+    },
+    // Consume identifiers before CSS_NUMBER_MODE can split a digit after '-'.
+    // preserve-3d / --gray-500 start at a letter; --3d starts at '--', before
+    // the number rule can match the digit. Forward scan only: no lookbehind
+    // (v11) and no callback. relevance 0 so idents do not affect autodetection.
+    CSS_IDENTIFIER: {
+      match: /[a-zA-Z_][a-zA-Z0-9_-]*|--[0-9][a-zA-Z0-9_-]*/,
       relevance: 0
     },
     CSS_VARIABLE: {
-      className: "attr",
-      begin: /--[A-Za-z_][A-Za-z0-9_-]*/
+      // A dashed identifier can start with another hyphen or a digit after '--'.
+      scope: "attr",
+      match: /--[A-Za-z0-9_-]+/
+    },
+    // `from` / `to` keyframe selectors (scoped like CSS does it). Only a whole
+    // word whose next token is `{`, `,`, end of line, or the start of a
+    // comment. Comment rules already in the grammar consume the comment; do
+    // not lex it here. Leave `to right`, `@for $i from 1 through 3`, and
+    // `&-leave-to {}` alone.
+    KEYFRAME_POSITION: {
+      match: [
+        /(?:^|[\s,{}])/,
+        /(?:from|to)(?=\s*(?:\/\*|\/\/|[{,]|$))/
+      ],
+      scope: { 2: "selector-tag" }
     }
   };
 };
@@ -4949,6 +5234,43 @@ const TAGS = [
   ...SVG_TAGS,
 ];
 
+// Root and limit selectors live in the @scope prelude, not in a declaration.
+const SCOPE_AT_RULE = (hljs, modes, {
+  lineComments = false,
+  selectorInterpolation
+} = {}) => {
+  const regex = hljs.regex;
+  const comments = lineComments
+    ? [ hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE ]
+    : [ hljs.C_BLOCK_COMMENT_MODE ];
+  const ident = SELECTOR_IDENT_RE('[a-zA-Z_-]', '[a-zA-Z0-9_-]');
+  const id = SELECTOR_IDENT_RE('[a-zA-Z0-9_-]', '[a-zA-Z0-9_-]');
+  const selectorGroup = {
+    begin: /\(/,
+    end: /\)/,
+    contains: [
+      ...comments,
+      modes.ATTRIBUTE_SELECTOR_MODE,
+      ...(selectorInterpolation ? [selectorInterpolation] : []),
+      { match: regex.concat(/\./, ident), scope: 'selector-class' },
+      { match: regex.concat(/#/, id), scope: 'selector-id' },
+      {
+        match: regex.concat(/::?/, '(?:' + PSEUDO_SELECTORS.join('|') + ')', /(?![\w-])/),
+        scope: 'selector-pseudo'
+      },
+      'self'
+    ]
+  };
+  return {
+    // Less may use this name for a variable, a ruleset call, or a map lookup.
+    begin: /@scope(?!\s*(?::|\[|\(\s*\)))(?=[\s({]|\/\*|$)/,
+    beginScope: 'keyword',
+    end: /(?=[{};])/,
+    keywords: { $pattern: /[a-z-]+/, keyword: 'to' },
+    contains: [ ...comments, selectorGroup ]
+  };
+};
+
 // Sorting, then reversing makes sure longer attributes/elements like
 // `font-weight` are matched fully instead of getting false positives on say `font`
 
@@ -4963,6 +5285,7 @@ const MEDIA_FEATURES = [
   'device-height',
   'device-width',
   'display-mode',
+  'dynamic-range',
   'forced-colors',
   'grid',
   'height',
@@ -4975,12 +5298,14 @@ const MEDIA_FEATURES = [
   'pointer',
   'prefers-color-scheme',
   'prefers-contrast',
+  'prefers-reduced-data',
   'prefers-reduced-motion',
   'prefers-reduced-transparency',
   'resolution',
   'scan',
   'scripting',
   'update',
+  'video-dynamic-range',
   'width',
   // TODO: find a better solution?
   'min-width',
@@ -5052,8 +5377,17 @@ const PSEUDO_CLASSES = [
   'where' // where()
 ].sort().reverse();
 
+const DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS = [
+  'checkmark',
+  'details-content',
+  'file-selector-button',
+  'picker',
+  'picker-icon'
+];
+
 // https://developer.mozilla.org/en-US/docs/Web/CSS/Pseudo-elements
 const PSEUDO_ELEMENTS = [
+  ...DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS,
   'after',
   'backdrop',
   'before',
@@ -5062,12 +5396,21 @@ const PSEUDO_ELEMENTS = [
   'first-letter',
   'first-line',
   'grammar-error',
+  'highlight',
   'marker',
   'part',
   'placeholder',
+  'search-text',
   'selection',
   'slotted',
-  'spelling-error'
+  'spelling-error',
+  'target-text',
+  'view-transition',
+  'view-transition-group',
+  'view-transition-group-children',
+  'view-transition-image-pair',
+  'view-transition-old',
+  'view-transition-new',
 ].sort().reverse();
 
 const ATTRIBUTES = [
@@ -5078,6 +5421,7 @@ const ATTRIBUTES = [
   'alignment-baseline',
   'all',
   'anchor-name',
+  'anchor-scope',
   'animation',
   'animation-composition',
   'animation-delay',
@@ -5450,6 +5794,10 @@ const ATTRIBUTES = [
   'pointer-events',
   'position',
   'position-anchor',
+  'position-area',
+  'position-try',
+  'position-try-fallbacks',
+  'position-try-order',
   'position-visibility',
   'print-color-adjust',
   'quotes',
@@ -5568,7 +5916,10 @@ const ATTRIBUTES = [
   'view-timeline-axis',
   'view-timeline-inset',
   'view-timeline-name',
+  'view-transition-class',
+  'view-transition-group',
   'view-transition-name',
+  'view-transition-scope',
   'visibility',
   'voice-balance',
   'voice-duration',
@@ -5593,6 +5944,56 @@ const ATTRIBUTES = [
   'zoom'
 ].sort().reverse();
 
+const COUNTER_STYLE_DESCRIPTORS = [
+  'additive-symbols', 'fallback', 'negative', 'pad', 'prefix',
+  'range', 'speak-as', 'suffix', 'symbols', 'system'
+];
+
+const COUNTER_STYLE_AT_RULE = (hljs, modes, { lineComments = false } = {}) => {
+  const regex = hljs.regex;
+  const comments = lineComments
+    ? [ hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE ]
+    : [ hljs.C_BLOCK_COMMENT_MODE ];
+  const trivia = /(?:[\t\n\f\r ]|\/\*(?:[^*]|\*(?!\/))*\*\/)/;
+  const ident = SELECTOR_IDENT_RE('[a-zA-Z_\\u0080-\\uffff-]', '[a-zA-Z0-9_\\u0080-\\uffff-]');
+  const values = [
+    ...comments,
+    hljs.QUOTE_STRING_MODE,
+    hljs.APOS_STRING_MODE,
+    modes.CSS_NUMBER_MODE,
+    modes.FUNCTION_DISPATCH
+  ];
+  const parameters = {
+    begin: /\(/,
+    end: /\)/,
+    contains: [ ...values, 'self' ]
+  };
+  return {
+    begin: regex.concat(
+      /@counter-style/,
+      regex.lookahead(regex.concat(trivia, '+', ident, trivia, '*', /\{/))
+    ),
+    beginScope: 'keyword',
+    end: /\}/,
+    contains: [
+      ...comments,
+      {
+        begin: [
+          /(?:^|[\s;{])/,
+          regex.either(...COUNTER_STYLE_DESCRIPTORS),
+          regex.lookahead(regex.concat(trivia, '*', /:/))
+        ],
+        beginScope: { 2: 'attribute' },
+        end: /(?=[;}])/,
+        contains: [ ...values, parameters ]
+      }
+    ]
+  };
+};
+
+// some grammars use them all as a single group
+const PSEUDO_SELECTORS = PSEUDO_CLASSES.concat(PSEUDO_ELEMENTS).sort().reverse();
+
 /*
 Language: CSS
 Category: common, css, web
@@ -5607,7 +6008,7 @@ function css(hljs) {
   const VENDOR_PREFIX = { begin: /-(webkit|moz|ms|o)-(?=[a-z])/ };
   const AT_MODIFIERS = "and or not only";
   const AT_PROPERTY_RE = /@-?\w[\w]*(-\w+)*/; // @-webkit-keyframes
-  const IDENT_RE = '[a-zA-Z-][a-zA-Z0-9_-]*';
+  const IDENT_RE = SELECTOR_IDENT_RE('[a-zA-Z-]', '[a-zA-Z0-9_-]');
   const STRINGS = [
     hljs.APOS_STRING_MODE,
     hljs.QUOTE_STRING_MODE
@@ -5624,13 +6025,14 @@ function css(hljs) {
       keyframePosition: "selector-tag" },
     contains: [
       modes.BLOCK_COMMENT,
+      COUNTER_STYLE_AT_RULE(hljs, modes),
       VENDOR_PREFIX,
       // to recognize keyframe 40% etc which are outside the scope of our
       // attribute value mode
       modes.CSS_NUMBER_MODE,
       {
         className: 'selector-id',
-        begin: /#[A-Za-z0-9_-]+/,
+        begin: '#' + SELECTOR_IDENT_RE('[A-Za-z0-9_-]', '[A-Za-z0-9_-]'),
         relevance: 0
       },
       {
@@ -5668,33 +6070,17 @@ function css(hljs) {
           modes.CSS_NUMBER_MODE,
           modes.UNICODE_RANGE,
           ...STRINGS,
-          // needed to highlight these as strings and to avoid issues with
-          // illegal characters that might be inside urls that would trigger the
-          // languages illegal stack
-          {
-            begin: /(url|data-uri)\(/,
-            end: /\)/,
-            relevance: 0, // from keywords
-            keywords: { built_in: "url data-uri" },
-            contains: [
-              ...STRINGS,
-              {
-                className: "string",
-                // any character other than `)` as in `url()` will be the start
-                // of a string, which ends with `)` (from the parent mode)
-                begin: /[^)]/,
-                endsWithParent: true,
-                excludeEnd: true
-              }
-            ]
-          },
-          modes.FUNCTION_DISPATCH
+          // Swallow URL tokens before illegal `=`, `'`, or `$` can see them.
+          modes.URL_FUNCTION,
+          modes.FUNCTION_DISPATCH,
+          // after functions, so `var`/`calc` stay built_in; see CSS_IDENTIFIER
+          modes.CSS_IDENTIFIER
         ]
       },
+      SCOPE_AT_RULE(hljs, modes),
       {
         begin: regex.lookahead(/@/),
         end: '[{;]',
-        relevance: 0,
         illegal: /:/, // break on Less variables @var: ...
         contains: [
           {
@@ -5702,16 +6088,22 @@ function css(hljs) {
             begin: AT_PROPERTY_RE
           },
           {
-            begin: /\s/,
+            // Prelude starts at whitespace, `(`, or a comment — not `:`, so
+            // `@supports:` still hits illegal and stays a Less variable.
+            begin: /(?=[\s(/])/,
             endsWithParent: true,
             excludeEnd: true,
-            relevance: 0,
             keywords: {
               $pattern: /[a-z-]+/,
               keyword: AT_MODIFIERS,
               attribute: MEDIA_FEATURES.join(" ")
             },
             contains: [
+              modes.BLOCK_COMMENT,
+              {
+                match: /\bselector(?=\()/,
+                scope: 'built_in'
+              },
               {
                 begin: /[a-z-]+(?=:)/,
                 className: "attribute"
@@ -5734,7 +6126,63 @@ module.exports = css;
   }, "css");
 
   __register(function (module, exports) {
+/**
+ * A CSS escape sequence: a backslash followed either by up to six hex digits
+ * (with an optional single trailing space) or by any one character that is not
+ * a hex digit. Newlines cannot be escaped.
+ *
+ * The hex branches are kept disjoint so the sequence cannot be split more than
+ * one way, which would let the surrounding quantifier backtrack exponentially.
+ * A run of six digits is only taken when a seventh follows, since a hex escape
+ * stops after six; every shorter run has to reach a non-hex character.
+ *
+ * https://www.w3.org/TR/css-syntax-3/#escaping
+ */
+const ESCAPE_RE = '\\\\(?:'
+  // The first six hex digits of a longer run; the seventh belongs to the name.
+  + '[\\da-fA-F]{6}(?=[\\da-fA-F])'
+  // A complete run of one to six hex digits, optionally followed by one space.
+  + '|[\\da-fA-F]{1,6}(?![\\da-fA-F]) ?'
+  // A non-hex escape such as \:; CR and LF cannot follow the backslash.
+  + '|[^\\da-fA-F\\r\\n]'
+  + ')';
+
+/**
+ * Builds a selector name pattern that also accepts CSS escape sequences, so
+ * that names such as `.dark\\:hover\\:bg-sky-500` are matched in one piece
+ * instead of breaking apart at the backslash.
+ *
+ * @param {string} first character class the name may begin with
+ * @param {string} rest character class the remaining characters may use
+ */
+const SELECTOR_IDENT_RE = (first, rest) =>
+  '(?:' + first + '|' + ESCAPE_RE + ')(?:' + rest + '|' + ESCAPE_RE + ')*';
+
+// Longest first. A shorter alternative wins if it is listed earlier (`s` before `svmin`).
+const CSS_LENGTH_UNITS = [
+  'svmin', 'svmax',
+  'lvmin', 'lvmax',
+  'dvmin', 'dvmax',
+  'cqmin', 'cqmax',
+  'vmin', 'vmax',
+  'dpcm', 'dppx',
+  'grad', 'turn',
+  'svw', 'svh', 'svi', 'svb',
+  'lvw', 'lvh', 'lvi', 'lvb',
+  'dvw', 'dvh', 'dvi', 'dvb',
+  'cqw', 'cqh', 'cqi', 'cqb',
+  'rem', 'dpi', 'kHz',
+  'deg', 'rad',
+  'em', 'ex', 'ch',
+  'vw', 'vh', 'vi', 'vb',
+  'cm', 'mm', 'in', 'pt', 'pc', 'px',
+  'Hz', 'ms',
+  '%', 's'
+];
+
 const MODES = (hljs) => {
+  const regex = hljs.regex;
+
   return {
     IMPORTANT: {
       scope: 'meta',
@@ -5753,6 +6201,30 @@ const MODES = (hljs) => {
       className: "built_in",
       begin: /[\w-]+(?=\()/
     },
+    // url() and Less data-uri() take a quoted string or an unquoted URL token.
+    // The name is scoped here so it is not eaten before FUNCTION_DISPATCH, and
+    // the opening parenthesis is consumed but not scoped. Quoted arguments stay
+    // real strings, including data-uri's two-string form. An unquoted token may
+    // contain commas (data URLs). A comma does not start a token, so it stays
+    // plain between data-uri's quoted arguments. The mode also ends at a newline
+    // so a missing ')' cannot consume the next rule.
+    URL_FUNCTION: {
+      begin: [/\b(?:url|data-uri)\b/, /\(/],
+      beginScope: { 1: 'built_in' },
+      end: /\)|\n/,
+      // A missing ')' must not scan into the next rule for a later parenthesis.
+      endsWithParent: true,
+      contains: [
+        hljs.APOS_STRING_MODE,
+        hljs.QUOTE_STRING_MODE,
+        {
+          scope: 'string',
+          // Do not start on a brace; that belongs to the surrounding rule.
+          begin: /[^)\s,'"{}]/,
+          end: /(?=[)\s'"{}])/
+        }
+      ]
+    },
     ATTRIBUTE_SELECTOR_MODE: {
       scope: 'selector-attr',
       begin: /\[/,
@@ -5765,20 +6237,35 @@ const MODES = (hljs) => {
     },
     CSS_NUMBER_MODE: {
       scope: 'number',
-      begin: hljs.NUMBER_RE + '(' +
-        '%|em|ex|ch|rem' +
-        '|vw|vh|vmin|vmax' +
-        '|cm|mm|in|pt|pc|px' +
-        '|deg|grad|rad|turn' +
-        '|s|ms' +
-        '|Hz|kHz' +
-        '|dpi|dpcm|dppx' +
-        ')?',
+      begin: regex.concat(
+        hljs.NUMBER_RE,
+        regex.optional(regex.either(...CSS_LENGTH_UNITS))
+      )
+    },
+    // Consume identifiers before CSS_NUMBER_MODE can split a digit after '-'.
+    // preserve-3d / --gray-500 start at a letter; --3d starts at '--', before
+    // the number rule can match the digit. Forward scan only: no lookbehind
+    // (v11) and no callback. relevance 0 so idents do not affect autodetection.
+    CSS_IDENTIFIER: {
+      match: /[a-zA-Z_][a-zA-Z0-9_-]*|--[0-9][a-zA-Z0-9_-]*/,
       relevance: 0
     },
     CSS_VARIABLE: {
-      className: "attr",
-      begin: /--[A-Za-z_][A-Za-z0-9_-]*/
+      // A dashed identifier can start with another hyphen or a digit after '--'.
+      scope: "attr",
+      match: /--[A-Za-z0-9_-]+/
+    },
+    // `from` / `to` keyframe selectors (scoped like CSS does it). Only a whole
+    // word whose next token is `{`, `,`, end of line, or the start of a
+    // comment. Comment rules already in the grammar consume the comment; do
+    // not lex it here. Leave `to right`, `@for $i from 1 through 3`, and
+    // `&-leave-to {}` alone.
+    KEYFRAME_POSITION: {
+      match: [
+        /(?:^|[\s,{}])/,
+        /(?:from|to)(?=\s*(?:\/\*|\/\/|[{,]|$))/
+      ],
+      scope: { 2: "selector-tag" }
     }
   };
 };
@@ -5912,6 +6399,43 @@ const TAGS = [
   ...SVG_TAGS,
 ];
 
+// Root and limit selectors live in the @scope prelude, not in a declaration.
+const SCOPE_AT_RULE = (hljs, modes, {
+  lineComments = false,
+  selectorInterpolation
+} = {}) => {
+  const regex = hljs.regex;
+  const comments = lineComments
+    ? [ hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE ]
+    : [ hljs.C_BLOCK_COMMENT_MODE ];
+  const ident = SELECTOR_IDENT_RE('[a-zA-Z_-]', '[a-zA-Z0-9_-]');
+  const id = SELECTOR_IDENT_RE('[a-zA-Z0-9_-]', '[a-zA-Z0-9_-]');
+  const selectorGroup = {
+    begin: /\(/,
+    end: /\)/,
+    contains: [
+      ...comments,
+      modes.ATTRIBUTE_SELECTOR_MODE,
+      ...(selectorInterpolation ? [selectorInterpolation] : []),
+      { match: regex.concat(/\./, ident), scope: 'selector-class' },
+      { match: regex.concat(/#/, id), scope: 'selector-id' },
+      {
+        match: regex.concat(/::?/, '(?:' + PSEUDO_SELECTORS.join('|') + ')', /(?![\w-])/),
+        scope: 'selector-pseudo'
+      },
+      'self'
+    ]
+  };
+  return {
+    // Less may use this name for a variable, a ruleset call, or a map lookup.
+    begin: /@scope(?!\s*(?::|\[|\(\s*\)))(?=[\s({]|\/\*|$)/,
+    beginScope: 'keyword',
+    end: /(?=[{};])/,
+    keywords: { $pattern: /[a-z-]+/, keyword: 'to' },
+    contains: [ ...comments, selectorGroup ]
+  };
+};
+
 // Sorting, then reversing makes sure longer attributes/elements like
 // `font-weight` are matched fully instead of getting false positives on say `font`
 
@@ -5926,6 +6450,7 @@ const MEDIA_FEATURES = [
   'device-height',
   'device-width',
   'display-mode',
+  'dynamic-range',
   'forced-colors',
   'grid',
   'height',
@@ -5938,12 +6463,14 @@ const MEDIA_FEATURES = [
   'pointer',
   'prefers-color-scheme',
   'prefers-contrast',
+  'prefers-reduced-data',
   'prefers-reduced-motion',
   'prefers-reduced-transparency',
   'resolution',
   'scan',
   'scripting',
   'update',
+  'video-dynamic-range',
   'width',
   // TODO: find a better solution?
   'min-width',
@@ -6015,8 +6542,17 @@ const PSEUDO_CLASSES = [
   'where' // where()
 ].sort().reverse();
 
+const DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS = [
+  'checkmark',
+  'details-content',
+  'file-selector-button',
+  'picker',
+  'picker-icon'
+];
+
 // https://developer.mozilla.org/en-US/docs/Web/CSS/Pseudo-elements
 const PSEUDO_ELEMENTS = [
+  ...DETAIL_AND_FORM_CONTROL_PSEUDO_ELEMENTS,
   'after',
   'backdrop',
   'before',
@@ -6025,12 +6561,21 @@ const PSEUDO_ELEMENTS = [
   'first-letter',
   'first-line',
   'grammar-error',
+  'highlight',
   'marker',
   'part',
   'placeholder',
+  'search-text',
   'selection',
   'slotted',
-  'spelling-error'
+  'spelling-error',
+  'target-text',
+  'view-transition',
+  'view-transition-group',
+  'view-transition-group-children',
+  'view-transition-image-pair',
+  'view-transition-old',
+  'view-transition-new',
 ].sort().reverse();
 
 const ATTRIBUTES = [
@@ -6041,6 +6586,7 @@ const ATTRIBUTES = [
   'alignment-baseline',
   'all',
   'anchor-name',
+  'anchor-scope',
   'animation',
   'animation-composition',
   'animation-delay',
@@ -6413,6 +6959,10 @@ const ATTRIBUTES = [
   'pointer-events',
   'position',
   'position-anchor',
+  'position-area',
+  'position-try',
+  'position-try-fallbacks',
+  'position-try-order',
   'position-visibility',
   'print-color-adjust',
   'quotes',
@@ -6531,7 +7081,10 @@ const ATTRIBUTES = [
   'view-timeline-axis',
   'view-timeline-inset',
   'view-timeline-name',
+  'view-transition-class',
+  'view-transition-group',
   'view-transition-name',
+  'view-transition-scope',
   'visibility',
   'voice-balance',
   'voice-duration',
@@ -6555,6 +7108,56 @@ const ATTRIBUTES = [
   'z-index',
   'zoom'
 ].sort().reverse();
+
+const COUNTER_STYLE_DESCRIPTORS = [
+  'additive-symbols', 'fallback', 'negative', 'pad', 'prefix',
+  'range', 'speak-as', 'suffix', 'symbols', 'system'
+];
+
+const COUNTER_STYLE_AT_RULE = (hljs, modes, { lineComments = false } = {}) => {
+  const regex = hljs.regex;
+  const comments = lineComments
+    ? [ hljs.C_BLOCK_COMMENT_MODE, hljs.C_LINE_COMMENT_MODE ]
+    : [ hljs.C_BLOCK_COMMENT_MODE ];
+  const trivia = /(?:[\t\n\f\r ]|\/\*(?:[^*]|\*(?!\/))*\*\/)/;
+  const ident = SELECTOR_IDENT_RE('[a-zA-Z_\\u0080-\\uffff-]', '[a-zA-Z0-9_\\u0080-\\uffff-]');
+  const values = [
+    ...comments,
+    hljs.QUOTE_STRING_MODE,
+    hljs.APOS_STRING_MODE,
+    modes.CSS_NUMBER_MODE,
+    modes.FUNCTION_DISPATCH
+  ];
+  const parameters = {
+    begin: /\(/,
+    end: /\)/,
+    contains: [ ...values, 'self' ]
+  };
+  return {
+    begin: regex.concat(
+      /@counter-style/,
+      regex.lookahead(regex.concat(trivia, '+', ident, trivia, '*', /\{/))
+    ),
+    beginScope: 'keyword',
+    end: /\}/,
+    contains: [
+      ...comments,
+      {
+        begin: [
+          /(?:^|[\s;{])/,
+          regex.either(...COUNTER_STYLE_DESCRIPTORS),
+          regex.lookahead(regex.concat(trivia, '*', /:/))
+        ],
+        beginScope: { 2: 'attribute' },
+        end: /(?=[;}])/,
+        contains: [ ...values, parameters ]
+      }
+    ]
+  };
+};
+
+// some grammars use them all as a single group
+const PSEUDO_SELECTORS = PSEUDO_CLASSES.concat(PSEUDO_ELEMENTS).sort().reverse();
 
 /*
 Language: SCSS
@@ -6587,17 +7190,18 @@ function scss(hljs) {
     contains: [
       hljs.C_LINE_COMMENT_MODE,
       hljs.C_BLOCK_COMMENT_MODE,
+      COUNTER_STYLE_AT_RULE(hljs, modes, { lineComments: true }),
       // to recognize keyframe 40% etc which are outside the scope of our
       // attribute value mode
       modes.CSS_NUMBER_MODE,
       {
         className: 'selector-id',
-        begin: '#[A-Za-z0-9_-]+',
+        begin: '#' + SELECTOR_IDENT_RE('[A-Za-z0-9_-]', '[A-Za-z0-9_-]'),
         relevance: 0
       },
       {
         className: 'selector-class',
-        begin: '\\.[A-Za-z0-9_-]+',
+        begin: '\\.' + SELECTOR_IDENT_RE('[A-Za-z0-9_-]', '[A-Za-z0-9_-]'),
         relevance: 0
       },
       modes.ATTRIBUTE_SELECTOR_MODE,
@@ -6607,6 +7211,7 @@ function scss(hljs) {
         // was there, before, but why?
         relevance: 0
       },
+      modes.KEYFRAME_POSITION,
       {
         className: 'selector-pseudo',
         begin: ':(' + PSEUDO_CLASSES$1.join('|') + ')'
@@ -6640,7 +7245,10 @@ function scss(hljs) {
           hljs.QUOTE_STRING_MODE,
           hljs.APOS_STRING_MODE,
           modes.IMPORTANT,
-          modes.FUNCTION_DISPATCH
+          modes.URL_FUNCTION,
+          modes.FUNCTION_DISPATCH,
+          // property values only; @media uses its own number mode
+          modes.CSS_IDENTIFIER
         ]
       },
       // matching these here allows us to treat them more like regular CSS
@@ -6653,6 +7261,7 @@ function scss(hljs) {
           keyword: '@page @font-face'
         }
       },
+      SCOPE_AT_RULE(hljs, modes, { lineComments: true }),
       {
         begin: '@',
         end: '[{;]',
@@ -6663,9 +7272,15 @@ function scss(hljs) {
           attribute: MEDIA_FEATURES.join(" ")
         },
         contains: [
+          hljs.C_LINE_COMMENT_MODE,
+          hljs.C_BLOCK_COMMENT_MODE,
           {
             begin: AT_IDENTIFIER,
             className: "keyword"
+          },
+          {
+            match: /\bselector(?=\()/,
+            scope: 'built_in'
           },
           {
             begin: /[a-z-]+(?=:)/,
@@ -7030,17 +7645,26 @@ function bash(hljs) {
     end: /\)/,
     contains: [ hljs.BACKSLASH_ESCAPE ]
   };
-  const COMMENT = hljs.inherit(
-    hljs.COMMENT(),
-    {
-      match: [
-        /(^|\s)/,
-        /#.*$/
-      ],
-      scope: {
-        2: 'comment'
-      }
+  // a comment begins at the start of a line or after whitespace,
+  // `foo#bar` (as in `nix run nixpkgs#btop`) is not a comment
+  function COMMENT_BOUNDARY_CALLBACK(match, response) {
+    if (match.index === 0) {
+      return;
     }
+
+    const charBeforeMatch = match.input[match.index - 1];
+    if (/\s/.test(charBeforeMatch)) {
+      return;
+    }
+
+    response.ignoreMatch();
+  }
+
+  // note: we can not use an array `match` + `scope: {}` here as that
+  // would silently drop the `contains` of COMMENT() (ie. doctags)
+  const COMMENT = hljs.inherit(
+    hljs.COMMENT(/#/, /$/),
+    { 'on:begin': COMMENT_BOUNDARY_CALLBACK }
   );
   const HERE_DOC = {
     begin: /<<-?\s*(?=\w+)/,
@@ -7102,11 +7726,16 @@ function bash(hljs) {
     relevance: 10
   });
   const FUNCTION = {
-    className: 'function',
-    begin: /\w[\w\d_]*\s*\(\s*\)\s*\{/,
+    scope: 'function',
+    begin: /\b\w+\s*\(\s*\)\s*\{/,
     returnBegin: true,
-    contains: [ hljs.inherit(hljs.TITLE_MODE, { begin: /\w[\w\d_]*/ }) ],
+    contains: [ hljs.inherit(hljs.TITLE_MODE, { begin: /\w+/ }) ],
     relevance: 0
+  };
+
+  const BASH_ARGUMENTS = {
+    match: [ /\s/, /-{1,2}[\w-]+/ ],
+    scope: { 2: "attr" }
   };
 
   const KEYWORDS = [
@@ -7387,6 +8016,7 @@ function bash(hljs) {
       FUNCTION,
       ARITHMETIC,
       COMMENT,
+      BASH_ARGUMENTS,
       HERE_DOC,
       PATH_MODE,
       QUOTE_STRING,
@@ -7448,20 +8078,73 @@ Website: https://yaml.org
 Category: common, config
 */
 function yaml(hljs) {
+  const regex = hljs.regex;
   const LITERALS = 'true false yes no null';
 
   // YAML spec allows non-reserved URI characters in tags.
   const URI_CHARACTERS = '[\\w#;/?:@&=+$,.~*\'()[\\]]+';
+
+  // https://yaml.org/spec/1.2.2/#692-node-anchors and #71-alias-nodes
+  // An anchor name may hold any non-space character except the flow
+  // indicators `,[]{}`. Requiring a word character first keeps value-start
+  // globs (`files: *.log`) as strings.
+  const ANCHOR_NAME_RE = /\w[^\s,[\]{}]*/;
+
+  // `&` and `*` are only node properties where a node can start: at the
+  // start of a line, after `- `, `? ` or `: `, after a flow indicator, or
+  // after a tag. Elsewhere they are part of a plain scalar (`see *notes`).
+  // (A callback because grammars may not use look-behind; Safari.)
+  const NODE_START_BEFORE_RE = /(?:^[ \t]*|[-?:][ \t]+|[[{,][ \t]*|(?:^|\s)!\S*[ \t]+)$/;
+  const onlyAtNodeStart = (match, response) => {
+    // Slice first so finding the line break itself is also bounded.
+    const lookback = match.input.slice(Math.max(0, match.index - 128), match.index);
+    const lineStart = lookback.lastIndexOf('\n') + 1;
+    const before = lookback.slice(lineStart);
+    if (!NODE_START_BEFORE_RE.test(before)) response.ignoreMatch();
+  };
+
+  // The bounded KEY run below can also start in the middle of a long plain
+  // scalar, so a run of key characters longer than the limit that ends in a
+  // colon would otherwise highlight its trailing slice as a key - a misleading
+  // suffix scope on invalid YAML. Reject such suffixes: the run of key
+  // characters ending at this colon (whatever precedes the match plus the
+  // match's own key characters) must fit inside the 1024-character limit.
+  // Bounded window probe: T key characters immediately before the match.
+  // The window is raw text, so leading indentation counts toward the budget
+  // too - a conservative bias of at most an indent's width near the limit.
+  // (A callback because grammars may not use look-behind; Safari.)
+  const KEY_RUN_CHAR_CLASS = '[\\w*@ :()\\./-]';
+  const runProbes = new Map(); // T -> RegExp; <= 1024 immutable entries, safe to share
+  const withinImplicitKeyLimit = (match, response) => {
+    const keyChars = match[0].length - 1; // the match is the key run plus its colon
+    const T = 1025 - keyChars;
+    if (match.index < T) return; // not enough room before the match to be too long
+    let probe = runProbes.get(T);
+    if (!probe) {
+      probe = new RegExp('^' + KEY_RUN_CHAR_CLASS + '{' + T + '}$');
+      runProbes.set(T, probe);
+    }
+    if (probe.test(match.input.slice(match.index - T, match.index))) {
+      response.ignoreMatch();
+    }
+  };
 
   // Define keys as starting with a word character
   // ...containing word chars, spaces, colons, forward-slashes, hyphens and periods
   // ...and ending with a colon followed immediately by a space, tab or newline.
   // The YAML spec allows for much more than this, but this covers most use-cases.
   const KEY = {
-    className: 'attr',
+    scope: 'attr',
     variants: [
       // added brackets support and special char support
-      { begin: /[\w*@][\w*@ :()\./-]*:(?=[ \t]|$)/ },
+      // Bounded on purpose: YAML caps an implicit key at 1024 characters
+      // (spec 1.2.2, sections 7.4.2 and 8.2.2). Unbounded, a long line with no
+      // key was rescanned to its end from every word - quadratic in the length
+      // of the line. See #4582.
+      {
+        begin: /[\w*@][\w*@ :()\./-]{0,1023}:(?=[ \t]|$)/,
+        'on:begin': withinImplicitKeyLimit
+      },
       { // double quoted keys - with brackets and special char support
         begin: /"[\w*@][\w*@ :()\./-]*":(?=[ \t]|$)/ },
       { // single quoted keys - with brackets and special char support
@@ -7572,12 +8255,21 @@ function yaml(hljs) {
       relevance: 10
     },
     { // multi line string
-      // Blocks start with a | or > followed by a newline
-      //
-      // Indentation of subsequent lines must be the same to
-      // be considered part of the block
-      className: 'string',
-      begin: '[\\|>]([1-9]?[+-])?[ ]*\\n( +)[^ ][^\\n]*\\n(\\2[^\\n]+\\n?)*'
+      // WHY: blank-line pieces stay non-capturing so \2 is the indent
+      // group `( +)`. Capturing them would make indent \3 and \2 empty,
+      // so the block would swallow following keys.
+      scope: 'string',
+      begin: regex.concat(
+        /[\|>]/, // | or > indicator
+        /([1-9]?[+-])?/, // optional chomp / indent indicator
+        /(?:[ ]*\n)+/, // header newline plus leading blank lines
+        /( +)/, // indent of the first content line (\2)
+        /[^ ][^\n]*\n/, // first non-blank content line
+        regex.anyNumberOfTimes(regex.concat(
+          regex.anyNumberOfTimes(/[ ]*\n/), // blank lines between content
+          /\2[^\n]+\n?/ // same indent; final newline optional
+        ))
+      )
     },
     { // Ruby/Rails erb
       begin: '<%[%=-]?',
@@ -7604,13 +8296,15 @@ function yaml(hljs) {
       className: 'type',
       begin: '!!' + URI_CHARACTERS
     },
-    { // fragment id &ref
-      className: 'meta',
-      begin: '&' + hljs.UNDERSCORE_IDENT_RE + '$'
+    { // anchor &ref
+      scope: 'meta',
+      match: regex.concat('&', ANCHOR_NAME_RE),
+      'on:begin': onlyAtNodeStart
     },
-    { // fragment reference *ref
-      className: 'meta',
-      begin: '\\*' + hljs.UNDERSCORE_IDENT_RE + '$'
+    { // alias *ref
+      scope: 'meta',
+      match: regex.concat(/\*/, ANCHOR_NAME_RE),
+      'on:begin': onlyAtNodeStart
     },
     { // array listing
       className: 'bullet',
@@ -8360,6 +9054,7 @@ Category: common, system
 */
 
 function go(hljs) {
+  const regex = hljs.regex;
   const LITERALS = [
     "true",
     "false",
@@ -8369,12 +9064,15 @@ function go(hljs) {
   const BUILT_INS = [
     "append",
     "cap",
+    "clear",
     "close",
     "complex",
     "copy",
     "imag",
     "len",
     "make",
+    "max",
+    "min",
     "new",
     "panic",
     "print",
@@ -8384,8 +9082,10 @@ function go(hljs) {
     "delete"
   ];
   const TYPES = [
+    "any",
     "bool",
     "byte",
+    "comparable",
     "complex64",
     "complex128",
     "error",
@@ -8438,6 +9138,22 @@ function go(hljs) {
     literal: LITERALS,
     built_in: BUILT_INS
   };
+  const PARAMS = {
+    scope: 'params',
+    begin: /\(/,
+    end: /\)/,
+    endsParent: true,
+    keywords: KEYWORDS,
+    illegal: /["']/
+  };
+  // a method's receiver, ie the `(c *exec.Cmd)` of `func (c *exec.Cmd) Run()` -
+  // it must not end the function mode, otherwise the method name that follows
+  // it is never seen; only a parenthesized group directly followed by
+  // `name(` qualifies, so a plain function's argument list is unaffected
+  const RECEIVER = hljs.inherit(PARAMS, {
+    begin: regex.concat(/\(/, regex.lookahead(/[^)]+\)\s*(?!func\b)[a-zA-Z_]\w*\s*\(/)),
+    endsParent: false
+  });
   return {
     name: 'Go',
     aliases: [ 'golang' ],
@@ -8494,15 +9210,9 @@ function go(hljs) {
         end: '\\s*(\\{|$)',
         excludeEnd: true,
         contains: [
+          RECEIVER,
           hljs.TITLE_MODE,
-          {
-            className: 'params',
-            begin: /\(/,
-            end: /\)/,
-            endsParent: true,
-            keywords: KEYWORDS,
-            illegal: /["']/
-          }
+          PARAMS
         ]
       }
     ]
@@ -8540,6 +9250,10 @@ function rust(hljs) {
       IDENT_RE,
       regex.lookahead(/\s*\(/))
   };
+  const META_COMMENT = [
+    hljs.C_LINE_COMMENT_MODE,
+    hljs.COMMENT('/\\*', '\\*/', { contains: [ 'self' ] })
+  ];
   const NUMBER_SUFFIX = '([ui](8|16|32|64|128|size)|f(16|32|64|128))\?';
   const KEYWORDS = [
     "abstract",
@@ -8672,6 +9386,26 @@ function rust(hljs) {
     "assert_ne!",
     "debug_assert_ne!"
   ];
+  const QUOTE_STRING = hljs.inherit(hljs.QUOTE_STRING_MODE, {
+    begin: /b?"/,
+    illegal: null
+  });
+  const RAW_STRING = hljs.END_SAME_AS_BEGIN({
+    scope: 'string',
+    begin: /b?r(#{0,255})"/,
+    end: /"(#{0,255})/
+  });
+  const CHARACTER = {
+    scope: 'string',
+    begin: /b?'/,
+    end: /'/,
+    contains: [
+      {
+        scope: "char.escape",
+        match: /\\('|"|\\|\w|x\w{2}|u\w{4}|U\w{8})/
+      }
+    ]
+  };
   const TYPES = [
     "i8",
     "i16",
@@ -8712,31 +9446,14 @@ function rust(hljs) {
     contains: [
       hljs.C_LINE_COMMENT_MODE,
       hljs.COMMENT('/\\*', '\\*/', { contains: [ 'self' ] }),
-      hljs.inherit(hljs.QUOTE_STRING_MODE, {
-        begin: /b?"/,
-        illegal: null
-      }),
+      QUOTE_STRING,
       {
         scope: 'symbol',
         // negative lookahead to avoid matching `'`
         begin: /'[a-zA-Z_][a-zA-Z0-9_]*(?!')/
       },
-      {
-        scope: 'string',
-        variants: [
-          { begin: /b?r(#*)"(.|\n)*?"\1(?!#)/ },
-          {
-            begin: /b?'/,
-            end: /'/,
-            contains: [
-              {
-                scope: "char.escape",
-                match: /\\('|"|\\|\w|x\w{2}|u\w{4}|U\w{8})/
-              }
-            ]
-          }
-        ]
-      },
+      RAW_STRING,
+      CHARACTER,
       {
         scope: 'number',
         variants: [
@@ -8775,12 +9492,31 @@ function rust(hljs) {
         begin: '#!?\\[',
         end: '\\]',
         contains: [
+          ...META_COMMENT,
+          QUOTE_STRING,
+          RAW_STRING,
+          CHARACTER,
           {
-            scope: 'string',
-            begin: /"/,
-            end: /"/,
+            variants: [
+              {
+                begin: /\(/,
+                end: /\)/
+              },
+              {
+                begin: /\[/,
+                end: /\]/
+              },
+              {
+                begin: /\{/,
+                end: /\}/
+              }
+            ],
             contains: [
-              hljs.BACKSLASH_ESCAPE
+              'self',
+              ...META_COMMENT,
+              QUOTE_STRING,
+              RAW_STRING,
+              CHARACTER
             ]
           }
         ]
@@ -8928,9 +9664,9 @@ function java(hljs) {
   // Optional 1..n pairs of square brackets identifying an array type
   const ARRAY_BRACKETS_OPTIONAL_RE = '(?:(?:\\s*\\[\\s*])+)?';
 
-  // A simple Java type: a type name, optionally followed by type arguments and/or array brackets
+  // A simple Java type: a type name (optionally package-qualified), optionally followed by type arguments and/or array brackets
   // '<@@@>' is replaced with the pattern for optional type arguments by recurRegex below.
-  const SIMPLE_TYPE_RE = JAVA_IDENT_RE + '<@@@>' + ARRAY_BRACKETS_OPTIONAL_RE;
+  const SIMPLE_TYPE_RE = JAVA_IDENT_RE + '(?:\\.' + JAVA_IDENT_RE + ')*<@@@>' + ARRAY_BRACKETS_OPTIONAL_RE;
 
   // A bounded (? extends Number) or unbounded (?) wildcard type
   const WILDCARD_TYPE_RE = '\\?(?:\\s+(?:extends|super)\\s+' + SIMPLE_TYPE_RE + ')?';
@@ -9283,7 +10019,9 @@ function cpp(hljs) {
     scope: 'meta',
     begin: /#\s*include\b/,
     end: /$/,
-    keywords: { keyword: 'include' },
+    keywords: [
+      'include'
+    ],
     contains: [
       {
         // the `\` at the end of a line signaling continuation
@@ -9299,21 +10037,63 @@ function cpp(hljs) {
     ]
   };
 
+  const CONTINUED_PREPROCESSOR_NUMBER = {
+    scope: 'number',
+    begin: /[+-]?\b[0-9](?:'?[0-9])*(?:'\\\n[0-9](?:'?[0-9])*)+/
+  };
+
+  const UNHIGHLIGHTED_PREPROCESSOR_NUMBER = {
+    begin: /[+-]?\b[0-9](?:'?[0-9])*(?:'\\\n[0-9](?:'?[0-9])*)*/
+  };
+
+  const PREPROCESSOR_CONTAINS = [
+    {
+      begin: /\\\n/,
+      relevance: 0
+    },
+    hljs.inherit(STRINGS, { className: 'string' }),
+    C_LINE_COMMENT_MODE,
+    hljs.C_BLOCK_COMMENT_MODE
+  ];
+
   const PREPROCESSOR = {
     className: 'meta',
-    begin: /#\s*[a-z]+\b/,
     end: /$/,
-    keywords: { keyword:
-        'if else elif endif define undef warning error line '
-        + 'pragma _Pragma ifdef ifndef include' },
-    contains: [
+    keywords: [
+      'if',
+      'else',
+      'elif',
+      'embed',
+      'endif',
+      'define',
+      'undef',
+      'warning',
+      'error',
+      'line',
+      'pragma',
+      '_Pragma',
+      'ifdef',
+      'ifndef',
+      'elifdef',
+      'elifndef',
+      'include'
+    ],
+    variants: [
       {
-        begin: /\\\n/,
-        relevance: 0
+        begin: /#\s*define\b/,
+        contains: [
+          CONTINUED_PREPROCESSOR_NUMBER,
+          NUMBERS,
+          ...PREPROCESSOR_CONTAINS
+        ]
       },
-      hljs.inherit(STRINGS, { className: 'string' }),
-      C_LINE_COMMENT_MODE,
-      hljs.C_BLOCK_COMMENT_MODE
+      {
+        begin: /#\s*[a-z]+\b/,
+        contains: [
+          UNHIGHLIGHTED_PREPROCESSOR_NUMBER,
+          ...PREPROCESSOR_CONTAINS
+        ]
+      }
     ]
   };
 
@@ -9328,7 +10108,6 @@ function cpp(hljs) {
     relevance: 0
   };
 
-  const FUNCTION_TITLE = regex.optional(NAMESPACE_RE) + hljs.IDENT_RE + '\\s*\\(';
   // Bounded on purpose: an unbounded quantifier here consumes an arbitrarily
   // long run of words, and when no function title follows it the engine retries
   // the title at every token boundary of that run - quadratic in the size of
@@ -9362,6 +10141,7 @@ function cpp(hljs) {
     'constexpr',
     'constinit',
     'continue',
+    'contract_assert',
     'decltype',
     'default',
     'delete',
@@ -9392,8 +10172,10 @@ function cpp(hljs) {
     'or',
     'or_eq',
     'override',
+    'pre',
     'private',
     'protected',
+    'post',
     'public',
     'reflexpr',
     'register',
@@ -9423,8 +10205,16 @@ function cpp(hljs) {
     'volatile',
     'while',
     'xor',
-    'xor_eq'
+    'xor_eq',
+    '_Atomic',
+    '_BitInt'
   ];
+
+  // WHY: strip `|N` relevance suffixes (e.g. const_cast|10) so `|10` is not
+  // compiled as an extra empty/numeric alternative in this lookahead.
+  const FUNCTION_TITLE = regex.optional(NAMESPACE_RE)
+    + `\\b(?!(?:${RESERVED_KEYWORDS.map((k) => k.replace(/\|\d+/, '')).join('|')})\\b)`
+    + hljs.IDENT_RE + '\\s*\\(';
 
   // https://en.cppreference.com/w/cpp/keyword
   const RESERVED_TYPES = [
@@ -9628,15 +10418,18 @@ function cpp(hljs) {
     _type_hints: TYPE_HINTS
   };
 
+  const RESERVED_KEYWORD_RE = regex.either(
+    ...RESERVED_KEYWORDS.map(keyword => keyword.replace(/\|\d+$/, ''))
+  );
+
   const FUNCTION_DISPATCH = {
-    className: 'function.dispatch',
-    relevance: 0,
+    scope: 'function.dispatch',
     keywords: {
       // Only for relevance, not highlighting.
       _hint: FUNCTION_HINTS },
     begin: regex.concat(
       /\b/,
-      `(?!${RESERVED_KEYWORDS.join('|')})`,
+      `(?!${RESERVED_KEYWORD_RE}\\b)`,
       hljs.IDENT_RE,
       regex.lookahead(/(<[^<>]+>|)\s*\(/))
   };
@@ -9992,9 +10785,8 @@ function csharp(hljs) {
     relevance: 0
   };
   const RAW_STRING = {
-    className: 'string',
-    begin: /"""("*)(?!")(.|\n)*?"""\1/,
-    relevance: 1
+    scope: 'string',
+    begin: /"""("*)(?!")(?:(?!"""\1(?!"))[^])*?"""\1(?!")/
   };
   const VERBATIM_STRING = {
     className: 'string',
@@ -10165,10 +10957,10 @@ function csharp(hljs) {
       },
       {
         // [Attributes("")]
-        className: 'meta',
-        begin: '^\\s*\\[(?=[\\w])',
+        scope: 'meta',
+        begin: /^[^\S\r\n\u2028\u2029]*\[(?=\w)/,
         excludeBegin: true,
-        end: '\\]',
+        end: /\]/,
         excludeEnd: true,
         contains: [
           {
@@ -10185,8 +10977,10 @@ function csharp(hljs) {
         relevance: 0
       },
       {
-        className: 'function',
-        begin: '(' + TYPE_IDENT_RE + '\\s+)+' + hljs.IDENT_RE + '\\s*(<[^=]+>\\s*)?\\(',
+        scope: 'function',
+        // a method's own type parameters never nest, so `<[^<>=]+>` stops at the
+        // first '>': in `Task<int> Run<T>(` the name is `Run`, not `Task`
+        begin: '\\b(' + TYPE_IDENT_RE + '\\s+){1,10}' + hljs.IDENT_RE + '\\s*(<[^<>=]+>\\s*)?\\(',
         returnBegin: true,
         end: /\s*[{;=]/,
         excludeEnd: true,
@@ -10198,7 +10992,7 @@ function csharp(hljs) {
             relevance: 0
           },
           {
-            begin: hljs.IDENT_RE + '\\s*(<[^=]+>\\s*)?\\(',
+            begin: hljs.IDENT_RE + '\\s*(<[^<>=]+>\\s*)?\\(',
             returnBegin: true,
             contains: [
               hljs.TITLE_MODE,
@@ -10269,6 +11063,11 @@ function php(hljs) {
     scope: 'variable',
     match: '\\$+' + IDENT_RE,
   };
+  // One-line comments end at the closing tag as well as at the end of the
+  // line, so `// ... ?>` must not swallow the tag.
+  const LINE_COMMENT_END = /$|(?=\?>)/;
+  const C_LINE_COMMENT_MODE = hljs.COMMENT('//', LINE_COMMENT_END);
+  const HASH_COMMENT_MODE = hljs.COMMENT('#', LINE_COMMENT_END);
   const PREPROCESSOR = {
     scope: "meta",
     variants: [
@@ -10654,8 +11453,8 @@ function php(hljs) {
       VARIABLE,
       LEFT_AND_RIGHT_SIDE_OF_DOUBLE_COLON,
       hljs.C_BLOCK_COMMENT_MODE,
-      hljs.C_LINE_COMMENT_MODE,
-      hljs.HASH_COMMENT_MODE,
+      C_LINE_COMMENT_MODE,
+      HASH_COMMENT_MODE,
       STRING,
       NUMBER,
       CONSTRUCTOR_CALL,
@@ -10680,8 +11479,8 @@ function php(hljs) {
     NAMED_ARGUMENT,
     LEFT_AND_RIGHT_SIDE_OF_DOUBLE_COLON,
     hljs.C_BLOCK_COMMENT_MODE,
-    hljs.C_LINE_COMMENT_MODE,
-    hljs.HASH_COMMENT_MODE,
+    C_LINE_COMMENT_MODE,
+    HASH_COMMENT_MODE,
     STRING,
     NUMBER,
     CONSTRUCTOR_CALL,
@@ -10736,8 +11535,8 @@ function php(hljs) {
     keywords: KEYWORDS,
     contains: [
       ATTRIBUTES,
-      hljs.HASH_COMMENT_MODE,
-      hljs.COMMENT('//', '$'),
+      HASH_COMMENT_MODE,
+      C_LINE_COMMENT_MODE,
       hljs.COMMENT(
         '/\\*',
         '\\*/',
@@ -10810,8 +11609,8 @@ function php(hljs) {
               VARIABLE,
               LEFT_AND_RIGHT_SIDE_OF_DOUBLE_COLON,
               hljs.C_BLOCK_COMMENT_MODE,
-              hljs.C_LINE_COMMENT_MODE,
-              hljs.HASH_COMMENT_MODE,
+              C_LINE_COMMENT_MODE,
+              HASH_COMMENT_MODE,
               STRING,
               NUMBER
             ]
@@ -11101,6 +11900,35 @@ function ruby(hljs) {
     ]
   };
 
+  const REGEXP_CONTAINS = [
+    hljs.BACKSLASH_ESCAPE,
+    SUBST,
+    {
+      begin: /\[/,
+      end: /\]/,
+      contains: [
+        hljs.BACKSLASH_ESCAPE
+      ]
+    },
+    {
+      begin: /\{/,
+      end: /\}/,
+      contains: [ 'self', hljs.BACKSLASH_ESCAPE, SUBST ]
+    }
+  ];
+
+  const REGEXP = {
+    scope: 'regexp',
+    contains: REGEXP_CONTAINS,
+    illegal: /\n/,
+    variants: [
+      { begin: /%r\{/, end: /\}[a-z]*/ },
+      { begin: /%r\(/, end: /\)[a-z]*/ },
+      { begin: /%r!/, end: /![a-z]*/ },
+      { begin: /%r\[/, end: /\][a-z]*/ }
+    ]
+  };
+
   const PARAMS = {
     variants: [
       {
@@ -11198,13 +12026,15 @@ function ruby(hljs) {
     UPPER_CASE_CONSTANT,
     CLASS_REFERENCE,
     METHOD_DEFINITION,
+    REGEXP,
     {
       // swallow the scope resolution operator so `::` is not read as a symbol
       begin: '::'
     },
     {
-      className: 'symbol',
-      begin: hljs.UNDERSCORE_IDENT_RE + '(!|\\?)?:',
+      scope: 'symbol',
+      // `name:` is a symbol key, but `Name::method` is a scope resolution
+      begin: regex.concat(hljs.UNDERSCORE_IDENT_RE, /(!|\?)?:(?!:)/),
       relevance: 0
     },
     {
@@ -11237,32 +12067,13 @@ function ruby(hljs) {
       keywords: 'unless',
       contains: [
         {
-          className: 'regexp',
-          contains: [
-            hljs.BACKSLASH_ESCAPE,
-            SUBST
-          ],
+          scope: 'regexp',
+          contains: REGEXP_CONTAINS,
           illegal: /\n/,
           variants: [
             {
               begin: '/',
               end: '/[a-z]*'
-            },
-            {
-              begin: /%r\{/,
-              end: /\}[a-z]*/
-            },
-            {
-              begin: '%r\\(',
-              end: '\\)[a-z]*'
-            },
-            {
-              begin: '%r!',
-              end: '![a-z]*'
-            },
-            {
-              begin: '%r\\[',
-              end: '\\][a-z]*'
             }
           ]
         }
@@ -11283,9 +12094,10 @@ function ruby(hljs) {
 
   const IRB_DEFAULT = [
     {
-      begin: /^\s*=>/,
+      begin: /^[^\S\r\n\u2028\u2029]*=>/,
       starts: {
         end: '$',
+        keywords: { literal: RUBY_KEYWORDS.literal },
         contains: RUBY_DEFAULT_CONTAINS
       }
     },
@@ -11333,7 +12145,6 @@ Category: common, markup
 */
 
 function markdown(hljs) {
-  const regex = hljs.regex;
   const INLINE_HTML = {
     begin: /<\/?[A-Za-z_]/,
     end: '>',
@@ -11348,8 +12159,20 @@ function markdown(hljs) {
     className: 'code',
     variants: [
       // TODO: fix to allow these to work with sublanguage also
-      { begin: '(`{3,})[^`](.|\\n)*?\\1`*[ ]*' },
-      { begin: '(~{3,})[^~](.|\\n)*?\\1~*[ ]*' },
+      // Per CommonMark §4.5, a closing fence must be at least as long (>=) as
+      // the opening fence; shorter fences inside are content, longer ones close it.
+      {
+        begin: /(`{3,})(?=[^`])/,
+        end: /(`{3,})[ ]*/,
+        'on:begin': (m, resp) => { resp.data._beginLen = m[1].length; },
+        'on:end': (m, resp) => { if (m[1].length < resp.data._beginLen) resp.ignoreMatch(); }
+      },
+      {
+        begin: /(~{3,})(?=[^~])/,
+        end: /(~{3,})[ ]*/,
+        'on:begin': (m, resp) => { resp.data._beginLen = m[1].length; },
+        'on:end': (m, resp) => { if (m[1].length < resp.data._beginLen) resp.ignoreMatch(); }
+      },
       // needed to allow markdown as a sublanguage to work
       {
         begin: '```',
@@ -11399,40 +12222,79 @@ function markdown(hljs) {
       }
     ]
   };
-  const URL_SCHEME = /[A-Za-z][A-Za-z0-9+.-]*/;
+  // The modes below consume the actual link. To decide whether to enter
+  // them, scan once per line for the last complete separator of each kind.
+  // Every earlier opening bracket can reuse those positions (#4631).
+  const scheme = /(?:(?:data|javascript|mailto):|[A-Za-z][A-Za-z0-9+.-]*:\/\/)/y;
+  function scanLinks(text, start) {
+    const last = {
+      reference: -1,
+      absolute: -1,
+      relative: -1,
+      any: -1
+    };
+    const pending = Object.assign({}, last);
+    let end = start;
+    for (; end < text.length && !/[\n\r\u2028\u2029]/.test(text[end]); end++) {
+      if (text[end] === ']') {
+        last.reference = pending.reference;
+        if (text[end + 1] === '[') pending.reference = end;
+        if (text[end + 1] !== '(') continue;
+        pending.any = end;
+        scheme.lastIndex = end + 2;
+        if (scheme.test(text)) pending.absolute = end;
+        if (/[./?&#]/.test(text[end + 2])) pending.relative = end;
+      } else if (text[end] === ')') {
+        last.any = pending.any;
+        last.absolute = pending.absolute;
+        last.relative = pending.relative;
+      }
+    }
+    return {
+      start,
+      end,
+      last
+    };
+  }
+
+  // Variants share mode data. Compiled modes outlive a highlight call, so
+  // positions are valid only for the same input and scanned line.
+  const linkData = {};
+  function linkVariant(kind, relevance) {
+    return {
+      data: linkData,
+      begin: /\[/,
+      relevance,
+      'on:begin': (match, response) => {
+        const { index } = match;
+        const { data } = response;
+        if (data.input !== match.input || index < data.line.start || index >= data.line.end) {
+          data.line = scanLinks(match.input, index);
+          data.input = match.input;
+        }
+        const { last } = data.line;
+        // Only the catch-all variant accepts empty text.
+        if (last[kind] < index + (kind === 'any' ? 1 : 2)) response.ignoreMatch();
+      }
+    };
+  }
+
+  // Keep the resumed matcher at this position when all variants decline.
+  const PLAIN_BRACKET = {
+    match: /\[/,
+    relevance: 0
+  };
   const LINK = {
     variants: [
-      // too much like nested array access in so many languages
-      // to have any real relevance
-      {
-        begin: /\[.+?\]\[.*?\]/,
-        relevance: 0
-      },
-      // popular internet URLs
-      {
-        begin: /\[.+?\]\(((data|javascript|mailto):|(?:http|ftp)s?:\/\/).*?\)/,
-        relevance: 2
-      },
-      {
-        begin: regex.concat(/\[.+?\]\(/, URL_SCHEME, /:\/\/.*?\)/),
-        relevance: 2
-      },
-      // relative urls
-      {
-        begin: /\[.+?\]\([./?&#].*?\)/,
-        relevance: 1
-      },
-      // whatever else, lower relevance (might not be a link at all)
-      {
-        begin: /\[.*?\]\(.*?\)/,
-        relevance: 0
-      }
+      linkVariant('reference', 0),
+      linkVariant('absolute', 2),
+      linkVariant('relative', 1),
+      linkVariant('any', 0)
     ],
     returnBegin: true,
     contains: [
-      {
-        // empty strings for alt or link text
-        match: /\[(?=\])/ },
+      // empty strings for alt or link text
+      { match: /\[(?=\])/ },
       {
         className: 'string',
         relevance: 0,
@@ -11499,7 +12361,8 @@ function markdown(hljs) {
 
   let CONTAINABLE = [
     INLINE_HTML,
-    LINK
+    LINK,
+    PLAIN_BRACKET
   ];
 
   [
@@ -11543,7 +12406,7 @@ function markdown(hljs) {
   };
 
   const ENTITY = {
-    //https://spec.commonmark.org/0.31.2/#entity-references
+    // https://spec.commonmark.org/0.31.2/#entity-references
     scope: 'literal',
     match: /&([a-zA-Z0-9]+|#[0-9]{1,7}|#[Xx][0-9a-fA-F]{1,6});/
   };
@@ -11568,6 +12431,7 @@ function markdown(hljs) {
       CODE,
       LINK,
       LINK_REFERENCE,
+      PLAIN_BRACKET,
       ENTITY
     ]
   };
@@ -11634,12 +12498,33 @@ Website: https://github.com/toml-lang/toml
 
 function ini(hljs) {
   const regex = hljs.regex;
+
+  // TODO: post v12 lets use look-behind, until then a callback filter is used
+  // const VALUE_BOUNDARY_RE = /(?<![\w.])/;
+  function VALUE_BOUNDARY_CALLBACK(matchdata, response) {
+    if (matchdata.index > 0) {
+      const charBeforeMatch = matchdata.input[matchdata.index - 1];
+      if (/[\w.]/.test(charBeforeMatch)) {
+        // a number inside a larger bare token, like the `2` of `TLSv1.2`,
+        // is not a value of its own
+        response.ignoreMatch();
+        return;
+      }
+    }
+
+    // a number followed by `.digits` is part of a dotted token like `1.2.3`
+    const nextTwo = matchdata.input.slice(matchdata.index + matchdata[0].length, matchdata.index + matchdata[0].length + 2);
+    if (/^\.\d$/.test(nextTwo)) {
+      response.ignoreMatch();
+    }
+  }
+
   const NUMBERS = {
-    className: 'number',
+    scope: 'number',
     relevance: 0,
     variants: [
-      { begin: /([+-]+)?[\d]+_[\d_]+/ },
-      { begin: hljs.NUMBER_RE }
+      { begin: /([+-]+)?[\d]+_[\d_]+/, 'on:begin': VALUE_BOUNDARY_CALLBACK },
+      { begin: hljs.NUMBER_RE, 'on:begin': VALUE_BOUNDARY_CALLBACK }
     ]
   };
   const COMMENTS = hljs.COMMENT();
@@ -11832,41 +12717,6 @@ module.exports = lua;
   }, "lua");
 
   __register(function (module, exports) {
-// https://docs.oracle.com/javase/specs/jls/se15/html/jls-3.html#jls-3.10
-var decimalDigits = '[0-9](_*[0-9])*';
-var frac = `\\.(${decimalDigits})`;
-var hexDigits = '[0-9a-fA-F](_*[0-9a-fA-F])*';
-var NUMERIC = {
-  className: 'number',
-  variants: [
-    // DecimalFloatingPointLiteral
-    // including ExponentPart
-    { begin: `(\\b(${decimalDigits})((${frac})|\\.)?|(${frac}))` +
-      `[eE][+-]?(${decimalDigits})[fFdD]?\\b` },
-    // excluding ExponentPart
-    { begin: `\\b(${decimalDigits})((${frac})[fFdD]?\\b|\\.([fFdD]\\b)?)` },
-    { begin: `(${frac})[fFdD]?\\b` },
-    { begin: `\\b(${decimalDigits})[fFdD]\\b` },
-
-    // HexadecimalFloatingPointLiteral
-    { begin: `\\b0[xX]((${hexDigits})\\.?|(${hexDigits})?\\.(${hexDigits}))` +
-      `[pP][+-]?(${decimalDigits})[fFdD]?\\b` },
-
-    // DecimalIntegerLiteral
-    { begin: '\\b(0|[1-9](_*[0-9])*)[lL]?\\b' },
-
-    // HexIntegerLiteral
-    { begin: `\\b0[xX](${hexDigits})[lL]?\\b` },
-
-    // OctalIntegerLiteral
-    { begin: '\\b0(_*[0-7])*[lL]?\\b' },
-
-    // BinaryIntegerLiteral
-    { begin: '\\b0[bB][01](_*[01])*[lL]?\\b' },
-  ],
-  relevance: 0
-};
-
 /*
  Language: Kotlin
  Description: Kotlin is an OSS statically typed programming language that targets the JVM, Android, JavaScript and Native.
@@ -11874,7 +12724,6 @@ var NUMERIC = {
  Website: https://kotlinlang.org
  Category: common
  */
-
 
 function kotlin(hljs) {
   const KEYWORDS = {
@@ -11968,10 +12817,30 @@ function kotlin(hljs) {
     ]
   };
 
-  // https://kotlinlang.org/docs/reference/whatsnew11.html#underscores-in-numeric-literals
-  // According to the doc above, the number mode of kotlin is the same as java 8,
-  // so the code below is copied from java.js
-  const KOTLIN_NUMBER_MODE = NUMERIC;
+  const decimalDigits = '[0-9](_*[0-9])*';
+  const fractional = `\\.(${decimalDigits})`;
+  const KOTLIN_NUMBER_MODE = {
+    scope: 'number',
+    variants: [
+      // DecimalFloatingPointLiteral
+      // including ExponentPart
+      { match: `(\\b(${decimalDigits})((${fractional})|\\.)?|(${fractional}))` +
+        `[eE][+-]?(${decimalDigits})[fF]?\\b` },
+      // excluding ExponentPart
+      { match: `\\b(${decimalDigits})((${fractional})[fF]?\\b|\\.([fF]\\b)?)` },
+      { match: `(${fractional})[fF]?\\b` },
+      { match: `\\b(${decimalDigits})[fF]\\b` },
+
+      // DecimalIntegerLiteral
+      { match: /\b(0|[1-9](_*[0-9])*)[uU]?L?\b/ },
+
+      // HexIntegerLiteral
+      { match: /\b0[xX]([0-9a-fA-F](_*[0-9a-fA-F])*)[uU]?L?\b/ },
+
+      // BinaryIntegerLiteral
+      { match: /\b0[bB][01](_*[01])*[uU]?L?\b/ },
+    ],
+  };
   const KOTLIN_NESTED_COMMENT = hljs.COMMENT(
     '/\\*', '\\*/',
     { contains: [ hljs.C_BLOCK_COMMENT_MODE ] }
@@ -12145,6 +13014,14 @@ function source(re) {
  */
 function lookahead(re) {
   return concat('(?=', re, ')');
+}
+
+/**
+ * @param {RegExp | string } re
+ * @returns {string}
+ */
+function negativeLookahead(re) {
+  return concat('(?!', re, ')');
 }
 
 /**
@@ -12546,6 +13423,11 @@ Category: common, system
 
 /** @type LanguageFn */
 function swift(hljs) {
+  /**
+   * Regex for detecting a function call following an identifier.
+   */
+  const TRAILING_PAREN_REGEX = /[^\S\r\n]*\(/;
+
   const WHITESPACE = {
     match: /\s+/,
     relevance: 0
@@ -12570,10 +13452,13 @@ function swift(hljs) {
     ],
     className: { 2: "keyword" }
   };
-  const KEYWORD_GUARD = {
-    // Consume .keyword to prevent highlighting properties and methods as keywords.
-    match: concat(/\./, either(...keywords)),
-    relevance: 0
+  const KEYWORD_PROP_GUARD = {
+    match: [
+      /\./,
+      either(...keywords.map(keywordWrapper)),
+      negativeLookahead(TRAILING_PAREN_REGEX)
+    ],
+    scope: { 2: "property" }
   };
   const PLAIN_KEYWORDS = keywords
     .filter(kw => typeof kw === 'string')
@@ -12600,24 +13485,14 @@ function swift(hljs) {
   };
   const KEYWORD_MODES = [
     DOT_KEYWORD,
-    KEYWORD_GUARD,
+    KEYWORD_PROP_GUARD,
     KEYWORD
   ];
 
-  // https://github.com/apple/swift/tree/main/stdlib/public/core
-  const BUILT_IN_GUARD = {
-    // Consume .built_in to prevent highlighting properties and methods.
-    match: concat(/\./, either(...builtIns)),
-    relevance: 0
-  };
   const BUILT_IN = {
-    className: 'built_in',
-    match: concat(/\b/, either(...builtIns), /(?=\()/)
+    scope: 'built_in',
+    match: concat(/\b/, either(...builtIns), lookahead(TRAILING_PAREN_REGEX)),
   };
-  const BUILT_INS = [
-    BUILT_IN_GUARD,
-    BUILT_IN
-  ];
 
   // https://docs.swift.org/swift-book/ReferenceManual/LexicalStructure.html#ID418
   const OPERATOR_GUARD = {
@@ -12865,7 +13740,7 @@ function swift(hljs) {
       ...COMMENTS,
       REGEXP,
       ...KEYWORD_MODES,
-      ...BUILT_INS,
+      BUILT_IN,
       ...OPERATORS,
       NUMBER,
       STRING,
@@ -12920,13 +13795,16 @@ function swift(hljs) {
     endsParent: true,
     illegal: /["']/
   };
+
+  const FUNCTION_IDENT = either(QUOTED_IDENTIFIER.match, identifier, operator);
+
   // https://docs.swift.org/swift-book/ReferenceManual/Declarations.html#ID362
   // https://docs.swift.org/swift-book/documentation/the-swift-programming-language/declarations/#Macro-Declaration
   const FUNCTION_OR_MACRO = {
     match: [
       /(func|macro)/,
       /\s+/,
-      either(QUOTED_IDENTIFIER.match, identifier, operator)
+      FUNCTION_IDENT,
     ],
     className: {
       1: "keyword",
@@ -12992,7 +13870,7 @@ function swift(hljs) {
 
   const CLASS_FUNC_DECLARATION = {
     match: [
-      /class\b/,          
+      /\bclass\b/,          
       /\s+/,
       /func\b/,
       /\s+/,
@@ -13007,7 +13885,7 @@ function swift(hljs) {
 
   const CLASS_VAR_DECLARATION = {
     match: [
-      /class\b/,
+      /\bclass\b/,
       /\s+/,          
       /var\b/, 
     ],
@@ -13019,7 +13897,7 @@ function swift(hljs) {
 
   const TYPE_DECLARATION = {
     begin: [
-      /(struct|protocol|class|extension|enum|actor)/,
+      /\b(struct|protocol|class|extension|enum|actor)/,
       /\s+/,
       identifier,
       /\s*/,
@@ -13048,6 +13926,48 @@ function swift(hljs) {
     ]
   };
 
+  function noneOf(list) {
+    return negativeLookahead(either(...list));
+  }
+
+  const METHODS_ONLY = [...keywords, ...builtIns];
+  const FUNCTION_CALL = {
+    variants: [
+      {
+        match: [
+          /\./,
+          FUNCTION_IDENT,
+          lookahead(TRAILING_PAREN_REGEX)
+        ],
+        scope: { 2: "title.function.invoke" }
+      },
+      {
+        match: [
+          /\./,
+          FUNCTION_IDENT,
+          negativeLookahead(TRAILING_PAREN_REGEX)
+        ],
+        scope: { 2: "property" }
+      },
+      {
+        scope: "title.function.invoke",
+        match: concat(
+          either(/\b/, /#/),
+          noneOf(METHODS_ONLY.map(x => concat(x, TRAILING_PAREN_REGEX))),
+          FUNCTION_IDENT,
+          lookahead(TRAILING_PAREN_REGEX)
+        )
+      },
+      {
+        scope: "title.function.invoke",
+        match: concat(
+          QUOTED_IDENTIFIER.match,
+          lookahead(TRAILING_PAREN_REGEX)
+        )
+      }
+    ]
+  };
+
   // Add supported submodes to string interpolation.
   for (const variant of STRING.variants) {
     const interpolation = variant.contains.find(mode => mode.label === "interpol");
@@ -13055,7 +13975,7 @@ function swift(hljs) {
     interpolation.keywords = KEYWORDS;
     const submodes = [
       ...KEYWORD_MODES,
-      ...BUILT_INS,
+      BUILT_IN,
       ...OPERATORS,
       NUMBER,
       STRING,
@@ -13094,14 +14014,15 @@ function swift(hljs) {
       },
       REGEXP,
       ...KEYWORD_MODES,
-      ...BUILT_INS,
+      BUILT_IN,
       ...OPERATORS,
       NUMBER,
       STRING,
-      ...IDENTIFIERS,
       ...ATTRIBUTES,
       TYPE,
-      TUPLE
+      TUPLE,
+      FUNCTION_CALL,
+      ...IDENTIFIERS,
     ]
   };
 }
@@ -13123,6 +14044,8 @@ Category: scripting
 function dart(hljs) {
 
   const regex = hljs.regex;
+
+  const IDENT_RE = /[A-Za-z_$][A-Za-z0-9_$]*/;
 
   const SUBST = {
     className: 'subst',
@@ -13338,10 +14261,8 @@ function dart(hljs) {
 
   const CLASS_NAME_RE = regex.concat(
     /\b_?/,
-    regex.either(
-      /(?:[A-Z]+[a-z0-9]+)+/,
-      /(?:[A-Z]+[a-z0-9]+)+[A-Z]+/
-    ),
+    /(?:[A-Z]+[a-z0-9]+)+/,
+    regex.optional(/[A-Z]+/),
     /(?![A-Za-z0-9_])/
   );
 
@@ -13395,8 +14316,12 @@ function dart(hljs) {
       FUNCTION_REFERENCE,
       NUMBER,
       {
-        className: 'meta',
-        begin: '@[A-Za-z]+'
+        scope: 'meta',
+        match: regex.concat(
+          /@/,
+          IDENT_RE,
+          regex.concat('(?:\\.', IDENT_RE, '){0,2}')
+        )
       }
     ]
   };
@@ -13888,7 +14813,7 @@ function perl(hljs) {
   };
   const ATTR = {
     scope: 'attr',
-    match: /\s+:\s*\w+(\s*\(.*?\))?/,
+    match: /\s:\s*\w+(\s*\(.*?\))?/,
   };
   const VAR = {
     scope: 'variable',
@@ -14034,7 +14959,7 @@ function perl(hljs) {
           relevance: 0
         },
         {
-          begin: '-?\\w+\\s*=>',
+          begin: '-?\\b\\w+\\s*=>',
           relevance: 0
         }
       ]
@@ -14080,9 +15005,9 @@ function perl(hljs) {
       ]
     },
     {
-      className: 'function',
+      scope: 'function',
       beginKeywords: 'sub method',
-      end: '(\\s*\\(.*?\\))?[;{]',
+      end: /(?:\([^()\n]*\))?[;{]/,
       excludeEnd: true,
       relevance: 5,
       contains: [ hljs.TITLE_MODE, ATTR ]
@@ -14237,7 +15162,7 @@ function r(hljs) {
                 scope: 'variable',
                 variants: [
                   { match: IDENT_RE },
-                  { match: /`(?:\\.|[^`\\])+`/ }
+                  { match: /`(?:\\.|[^`\\]){1,1024}`/ }
                 ],
                 endsParent: true
               }
@@ -15323,14 +16248,22 @@ function powershell(hljs) {
     relevance: 0
   };
 
+  // Balanced [...] return type, up to 2 levels of generic/array nesting.
+  // `+` is the .NET nested-type separator (Environment+SpecialFolder) and is
+  // not a bracket, so it stays in the atom class.
+  // e.g. [void], [int[]], [Dictionary[string, List[int]]], [System.Environment+SpecialFolder]
+  const TYPE_ATOM = /[\w., \t+]/;
+  const TYPE_INNER = hljs.regex.concat(/\[/, hljs.regex.anyNumberOfTimes(TYPE_ATOM), /\]/);
+  const TYPE_NESTED = hljs.regex.concat(/\[/, hljs.regex.anyNumberOfTimes(hljs.regex.either(TYPE_ATOM, TYPE_INNER)), /\]/);
+  const RETURN_TYPE = hljs.regex.concat(/\[/, hljs.regex.anyNumberOfTimes(hljs.regex.either(TYPE_ATOM, TYPE_NESTED)), /\]/);
+
   // It's a very general rule so I'll narrow it a bit with some strict boundaries
   // to avoid any possible false-positive collisions!
   const PS_METHODS = {
-    className: 'function',
-    begin: /\[.*\]\s*[\w]+[ ]??\(/,
+    scope: 'function',
+    begin: hljs.regex.concat(RETURN_TYPE, /\s*\w+ ?\(/),
     end: /$/,
     returnBegin: true,
-    relevance: 0,
     contains: [
       {
         className: 'keyword',

@@ -6,6 +6,8 @@ updates:
       interval: "cron"
       cronjob: "0 6 * * 1,3,5"
       timezone: "Indian/Comoro"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       npm-minor-and-patch:
@@ -21,6 +23,8 @@ updates:
       interval: "cron"
       cronjob: "0 6 * * 1,3,5"
       timezone: "Indian/Comoro"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       actions-minor-and-patch:

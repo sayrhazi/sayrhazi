@@ -1,4 +1,12 @@
-﻿## 0.21.0 - 2026-12-22
+﻿## Unreleased
+
+- Dashboard : le pied « Interrompu » est construit avec `textContent` (nœuds créés par `createElement`) au lieu de concaténer les libellés d'agent et de modèle dans `innerHTML` - corrige les trois alertes CodeQL « DOM text reinterpreted as HTML » de `injectInterruptionFooter`.
+- Composer : suppression d'un `replace(/\n$/, "\n")` sans effet dans la surbrillance des mentions (alerte CodeQL « Remplacement d'une chaîne par elle-même »).
+- CI : `tests.yml` déclare `permissions: {}` au niveau global avec `contents: read` sur le seul job de tests ; les actions de `tests.yml` et `npm-publish.yml` sont épinglées par SHA, avec `persist-credentials: false` sur les checkouts et `package-manager-cache: false` sur les setup-node.
+- Outillage : `cooldown.default-days: 7` ajouté aux deux écosystèmes Dependabot.
+- Dépendances : highlight.js 11.13.0 et bundle régénéré - les plages de caractères trop larges de la grammaire PowerShell disparaissent ; TOML reste couvert par l'alias `toml` de la grammaire `ini`.
+
+## 0.21.0 - 2026-12-22
 
 - Next agent : l'en-tête précise le contrôle QA en attente (`qa (integrated)`, `qa (visual_qa)`) sans changer le rôle lancé ; consigne ajoutée pour que `next_agents` ne contienne que des rôles stables et que le contrôle aille dans `controls_to_replay`.
 - Activité : la heatmap compte les échanges réels par jour et par agent (messages utilisateur agrégés côté serveur sur toutes les sessions, sans nouvelle base), avec repli sur la dernière utilisation des sessions - trois appels du même agent dans une session donnent bien trois activités.
