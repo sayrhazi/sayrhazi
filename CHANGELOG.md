@@ -1,4 +1,4 @@
-﻿## Unrelease
+﻿## 0.21.0 - 2026-12-22
 
 - Next agent : l'en-tête précise le contrôle QA en attente (`qa (integrated)`, `qa (visual_qa)`) sans changer le rôle lancé ; consigne ajoutée pour que `next_agents` ne contienne que des rôles stables et que le contrôle aille dans `controls_to_replay`.
 - Activité : la heatmap compte les échanges réels par jour et par agent (messages utilisateur agrégés côté serveur sur toutes les sessions, sans nouvelle base), avec repli sur la dernière utilisation des sessions - trois appels du même agent dans une session donnent bien trois activités.
@@ -7,6 +7,9 @@
 - Activité : un agent appelé par le watcher passe actif immédiatement sur sa carte (même avant l'association de session), et le rafraîchissement ne reconstruit plus l'interface à chaque heartbeat.
 - Activité : à l'ouverture, l'agent en cours est sélectionné par défaut même s'il a été lancé par le watcher (le run watcher le plus récent compte comme actif), comme pour un appel manuel.
 - Activité : chaque bloc chargé en asynchrone (graphiques du projet et de l'agent, sessions de l'agent, aperçu de trace, heatmap) affiche un placeholder `spinner + Chargement en cours…` tant que ses données ne sont pas arrivées, au premier chargement et au changement d'agent ; les rafraîchissements qui ont déjà du contenu ne clignotent pas.
+- Outillage du dépôt : configuration de CodeRabbit (revue des PR en français, instructions par dossier), de Dependabot (npm et GitHub Actions lundi/mercredi/vendredi à 06:00 Indian/Comoro, mineures/correctives groupées), workflow zizmor (audit sécurité, permissions minimales, actions épinglées par SHA) et portée de commit ci.
+- Sécurité : DOMPurify mis à jour de 3.4.17 à 3.5.2 (contournement de `SAFE_FOR_TEMPLATES` menant à une XSS, CVE-2026-140391 et CVE-2026-144292) et copie vendorée `static/purify.min.js` alignée - plus aucune alerte Dependabot npm.
+- Tests : `test_version_partout` tolère le BOM UTF-8 du `CHANGELOG.md`, comme `engine/bump_version.py`.
 
 ## 0.20.0 - 2026-12-19
 

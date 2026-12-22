@@ -1,0 +1,38 @@
+language: fr
+
+reviews:
+  profile: chill
+
+  path_instructions:
+    - path: "core/**"
+      instructions: |
+        Vérifie la cohérence des agents, contrats et templates.
+        Signale les changements qui pourraient casser la compatibilité
+        avec les projets ayant déjà installé Sayrhazi.
+
+    - path: "engine/**"
+      instructions: |
+        Vérifie la validation, le rendu et le versionnement.
+        Cherche les régressions, les états incohérents et les changements
+        de comportement public non documentés.
+
+    - path: "cli/**"
+      instructions: |
+        Vérifie les cas d'erreur, les chemins multiplateformes
+        et la cohérence entre les commandes et leur documentation.
+
+    - path: "runtimes/**"
+      instructions: |
+        Porte une attention particulière aux permissions, aux entrées non fiables,
+        à l'exécution de commandes et aux secrets.
+
+    - path: "tests/**"
+      instructions: |
+        Vérifie que les tests couvrent les cas d'erreur et les cas limites.
+        Pour les changements concernés, considère la reproductibilité
+        sous Linux et Windows.
+
+    - path: ".github/workflows/**"
+      instructions: |
+        Vérifie les permissions minimales, l'utilisation des secrets,
+        les événements traitant des PRs externes et les références d'actions.

@@ -37,7 +37,7 @@ class TestVersionConsistency(unittest.TestCase):
         self.assertIn(f'version: "{version}"', template)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn(f"v{version} - sayrhazi", readme)
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").lstrip("\ufeff")
         self.assertTrue(changelog.startswith(f"## {version} ")
                         or f"\n## {version} " in changelog)
         package = (ROOT / "package.json").read_text(encoding="utf-8")
