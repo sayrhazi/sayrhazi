@@ -56,7 +56,7 @@ Ce registre est un **relevé ponctuel**, pas un catalogue officiel : les modèle
 
 ## Permissions MCP
 
-Les permissions d'outils sont minimales : tout MCP est refusé par défaut dans `.opencode/opencode.json` (`playwright_*: deny`), et seuls **Ali** (observation du rendu) et **Zawadi** (tests) peuvent recevoir `playwright_*: allow` dans leur fiche. Aucun autre agent ne doit hériter d'un MCP. `tunda sayrhazi` signale toute permission MCP accordée à un agent non prévu et tout refus global absent ; il ne l'accorde ni ne le retire jamais.
+Les permissions d'outils sont minimales : tout MCP est refusé par défaut dans `.opencode/opencode.json` (`playwright_*: deny`, `security_*: deny`), et seuls des agents précis peuvent recevoir une permission ciblée dans leur fiche : **Ali** (observation du rendu) et **Zawadi** (tests) pour `playwright_*`, **Hifadhui** (audit sécurité) pour les scanners locaux en lecture seule `security_*` (`semgrep`, `trivy`, `gitleaks`). Aucun autre agent ne doit hériter d'un MCP. Une skill donne une méthode, jamais une permission : les scanners restent accordés par la fiche, pas par une skill. `tunda sayrhazi` signale toute permission MCP accordée à un agent non prévu et tout refus global absent ; il ne l'accorde ni ne le retire jamais. La configuration du projet déclare les serveurs sous `mcp.servers.<nom>` (format V2 accepté par OpenCode V1) et garde les permissions dans l'objet `permission` V1, car OpenCode V1 refuse les règles `permissions` V2 ; `tunda` lit les deux formats et les entrées MCP directes des projets existants.
 
 ## Identité visuelle
 
