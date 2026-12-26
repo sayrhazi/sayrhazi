@@ -9,3 +9,4 @@ color: "#EF4444"
 display_key: agents.security
 permission:
   task: deny
+  security_*: allow

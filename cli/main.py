@@ -19,7 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-COMMANDS = ("install", "check", "tunda", "update", "remove", "info", "server", "upgrade", "skills")
+COMMANDS = ("install", "check", "tunda", "update", "remove", "info", "server", "upgrade",
+            "skills", "mcp")
 
 
 def _version() -> str:
@@ -93,7 +94,8 @@ def main() -> int:
         project = args.path or args.project or "."
 
     # Annonce non bloquante d'une nouvelle version npm (cache machine, 24h).
-    if command != "upgrade":
+    # `mcp` parle stdio : aucune écriture parasite tolérée dans le protocole.
+    if command not in ("upgrade", "mcp"):
         try:
             sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
             from version_check import maybe_announce  # noqa: E402
@@ -104,6 +106,12 @@ def main() -> int:
     here = Path(__file__).resolve().parent
     target = here / "commands" / (command + ".py")
     cmd = [sys.executable, str(target)]
+    if command == "mcp":
+        cmd.append(args.path or "security")
+        root = args.root or args.project
+        if root is not None:
+            cmd += ["--root", root]
+        return _run_subprocess(cmd)
     if command == "skills":
         actions = ("list", "info", "enable", "disable")
         sub = args.action or "list"

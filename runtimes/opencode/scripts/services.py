@@ -36,6 +36,30 @@ from urllib.error import HTTPError, URLError
 
 IS_WINDOWS = os.name == "nt"
 
+# Enfants détachés : le parent ne possède pas leur durée de vie. Garder leur
+# objet Popen tant qu'ils vivent évite le faux « subprocess still running »
+# émis à son ramassage ; poll() purge les entrées terminées et ferme le handle.
+_DETACHED: list = []
+
+
+def _keep_detached(proc: subprocess.Popen) -> None:
+    _DETACHED[:] = [p for p in _DETACHED if p.poll() is None]
+    _DETACHED.append(proc)
+
+
+def _poll_detached(pid: int) -> None:
+    """Récolte le Popen détaché du PID donné s'il est terminé.
+
+    Sur Windows, un processus terminé reste visible par OpenProcess tant
+    qu'un handle du parent le référence : sans ce poll, pid_alive le dirait
+    vivant à tort après l'arrêt.
+    """
+    kept = []
+    for p in _DETACHED:
+        if p.pid == pid and p.poll() is not None:
+            continue
+        kept.append(p)
+    _DETACHED[:] = kept
 
 def _opencode_dir(project_root: Path) -> Path:
     return Path(project_root) / ".opencode"
@@ -55,6 +79,7 @@ def _now_iso() -> str:
 
 def pid_alive(pid: int) -> bool:
     """Processus vivant ? (sans os.kill, bloquant sur Windows si mort)."""
+    _poll_detached(pid)
     if IS_WINDOWS:
         try:
             import ctypes
@@ -205,6 +230,7 @@ def start_service(project_root: Path, name: str, cmd: str, cwd: str = ".",
         log_file.close()  # l'enfant garde sa copie ; le parent ne retient rien
     except OSError:
         pass
+    _keep_detached(proc)  # le service survit au parent : il garde sa référence
     try:
         info = {"pid": proc.pid, "port": port, "cmd": cmd, "cwd": str(workdir),
                 "started_at": _now_iso()}

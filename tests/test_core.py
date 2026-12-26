@@ -523,18 +523,87 @@ class TestPermissions(unittest.TestCase):
             (agents / "ali.md").write_text(
                 '---\ndescription: x\nmode: primary\npermission:\n  playwright_*: allow\n---\n',
                 encoding="utf-8")
+            (agents / "hifadhui.md").write_text(
+                '---\ndescription: z\npermission:\n  security_*: allow\n---\n',
+                encoding="utf-8")
             (agents / "bamse.md").write_text(
                 '---\ndescription: y\npermission:\n  playwright_*: allow\n---\n',
                 encoding="utf-8")
             (opencode / "opencode.json").write_text(
-                _json.dumps({"permission": {"playwright_*": "deny"}}), encoding="utf-8")
+                _json.dumps({"permission": {"playwright_*": "deny", "security_*": "deny"}}),
+                encoding="utf-8")
             self.assertEqual(agent_permissions(agents / "ali.md"), {"playwright_*": "allow"})
             notes = validate_mcp_permissions(opencode)
             self.assertEqual(len(notes), 1, notes)
             self.assertIn("bamse.md", notes[0])
+            # Format V2 : mcp.servers + règles ordonnées.
+            (opencode / "opencode.json").write_text(
+                _json.dumps({"mcp": {"servers": {"security": {}}},
+                             "permissions": [
+                                 {"action": "playwright_*", "resource": "*", "effect": "deny"},
+                                 {"action": "security_*", "resource": "*", "effect": "deny"}]}),
+                encoding="utf-8")
+            notes = validate_mcp_permissions(opencode)
+            self.assertEqual(len(notes), 1, notes)
+            self.assertIn("bamse.md", notes[0])
+            # Un serveur MCP déclaré exige son refus global, quel qu'il soit.
+            (opencode / "opencode.json").write_text(
+                _json.dumps({"mcp": {"security": {}},
+                             "permission": {"playwright_*": "deny"}}), encoding="utf-8")
+            self.assertTrue(any("security_" in n and "refus global" in n
+                                for n in validate_mcp_permissions(opencode)))
             (opencode / "opencode.json").write_text(
                 _json.dumps({"permission": {"playwright_*": "allow"}}), encoding="utf-8")
             self.assertTrue(any("refus global" in n for n in validate_mcp_permissions(opencode)))
+
+    def test_opencode_defaults_respectent_le_format(self):
+        from updater import _merged_opencode_defaults
+        v1 = {"permission": {"playwright_*": "deny"}}
+        added = _merged_opencode_defaults(v1)
+        self.assertIn("permission.external_directory = 'ask'", added)
+        self.assertEqual(v1["permission"]["question"], "ask")
+        self.assertEqual(_merged_opencode_defaults(v1), [])
+        v2 = {"permissions": [{"action": "playwright_*", "resource": "*",
+                               "effect": "deny"}]}
+        _merged_opencode_defaults(v2)
+        self.assertEqual([r["action"] for r in v2["permissions"]],
+                         ["playwright_*", "external_directory", "question"])
+        self.assertEqual(_merged_opencode_defaults(v2), [])
+
+    def test_propagation_mcp_template(self):
+        from updater import _merged_mcp_defaults
+        template = {"mcp": {"servers": {
+            "security": {"type": "local", "command": ["sayrhazi", "mcp", "security"]}}}}
+        # V1 avec entrées directes : normalisation sous mcp.servers, refus ajouté.
+        v1 = {"mcp": {"playwright": {"type": "local", "command": ["npx", "-y", "x"],
+                                     "enabled": True}},
+              "permission": {"playwright_*": "deny"}}
+        added = _merged_mcp_defaults(v1, template)
+        self.assertIn("mcp server security (nouveau)", added)
+        self.assertIn("mcp normalise sous mcp.servers", added)
+        self.assertEqual(v1["mcp"]["servers"]["security"]["command"][0], "sayrhazi")
+        self.assertNotIn("enabled", v1["mcp"]["servers"]["playwright"])
+        self.assertEqual(v1["permission"]["security_*"], "deny")
+        self.assertEqual(_merged_mcp_defaults(v1, template), [])
+        # Aucun bloc mcp : créé au format du template (servers).
+        v1c = {"permission": {}}
+        _merged_mcp_defaults(v1c, template)
+        self.assertEqual(v1c["mcp"]["servers"]["security"]["command"][0], "sayrhazi")
+        self.assertEqual(v1c["permission"]["security_*"], "deny")
+        # Serveur déjà déclaré (même désactivé) : jamais écrasé ; enabled: false
+        # devient disabled: true.
+        v1b = {"mcp": {"security": {"enabled": False}}, "permission": {}}
+        _merged_mcp_defaults(v1b, template)
+        self.assertTrue(v1b["mcp"]["servers"]["security"]["disabled"])
+        self.assertNotIn("enabled", v1b["mcp"]["servers"]["security"])
+        self.assertNotIn("command", v1b["mcp"]["servers"]["security"])
+        # Format V2 : ajout sous mcp.servers + règle ordonnée.
+        v2 = {"mcp": {"servers": {}}, "permissions": []}
+        _merged_mcp_defaults(v2, template)
+        self.assertIn("security", v2["mcp"]["servers"])
+        self.assertIn({"action": "security_*", "resource": "*", "effect": "deny"},
+                      v2["permissions"])
+        self.assertEqual(_merged_mcp_defaults(v2, template), [])
 
 
 class TestArchive(unittest.TestCase):
@@ -2164,6 +2233,108 @@ class TestWatcherRunningCalls(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["calls"], [])
 
 
+class TestSecurityMcp(unittest.TestCase):
+    """Serveur MCP `security` : outils bornés, chemins confinés, secrets masqués."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "security_mcp",
+            str(ROOT / "runtimes" / "opencode" / "scripts" / "security-mcp.py"))
+        cls.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.m)
+
+    def _call(self, root, name, arguments):
+        return self.m.handle_request(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": name, "arguments": arguments}}, root)
+
+    def test_initialize(self):
+        r = self.m.handle_request(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2024-11-05"}}, ROOT)
+        self.assertEqual(r["result"]["capabilities"], {"tools": {}})
+        self.assertEqual(r["result"]["serverInfo"]["name"], "sayrhazi-security")
+
+    def test_tools_list(self):
+        r = self.m.handle_request(
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, ROOT)
+        self.assertEqual([t["name"] for t in r["result"]["tools"]],
+                         ["versions", "semgrep", "trivy", "gitleaks"])
+
+    def test_versions_outils_absents(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(self.m.shutil, "which", return_value=None), \
+                mock.patch.object(self.m, "_wsl_distro", return_value=None):
+            r = self._call(Path(tmp), "versions", {})
+            self.assertFalse(r["result"]["isError"])
+            payload = json.loads(r["result"]["content"][0]["text"])
+            for name in ("semgrep", "trivy", "gitleaks"):
+                self.assertFalse(payload[name]["present"], name)
+
+    def test_repli_wsl_chemins_et_distro(self):
+        self.assertEqual(self.m._to_wsl(r"C:\Users\X\p\app.py"),
+                         "/mnt/c/Users/X/p/app.py")
+        self.assertEqual(self.m._pick_distro("docker-desktop\nUbuntu-24.04\n"),
+                         "Ubuntu-24.04")
+        self.assertIsNone(self.m._pick_distro("docker-desktop\n"))
+
+    def test_notification_sans_reponse(self):
+        self.assertIsNone(self.m.handle_request(
+            {"jsonrpc": "2.0", "method": "notifications/initialized"}, ROOT))
+
+    def test_chemin_hors_projet_refuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self._call(Path(tmp), "trivy", {"path": ".."})
+            self.assertTrue(r["result"]["isError"])
+            self.assertIn("hors projet", r["result"]["content"][0]["text"])
+
+    def test_config_semgrep_distante_refusee(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self._call(Path(tmp), "semgrep", {"config": "p/default"})
+            self.assertTrue(r["result"]["isError"])
+            self.assertIn("distante", r["result"]["content"][0]["text"])
+
+    def test_config_semgrep_defaut_trouve(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / ".opencode" / "security" / "semgrep.yml"
+            dest.parent.mkdir(parents=True)
+            dest.write_text("rules: []\n", encoding="utf-8")
+            self.assertEqual(self.m._semgrep_config(root, None), dest)
+            # Un .semgrep.yml a la racine reste prioritaire.
+            local = root / ".semgrep.yml"
+            local.write_text("rules: []\n", encoding="utf-8")
+            self.assertEqual(self.m._semgrep_config(root, None), local)
+
+    def test_outil_absent(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(self.m.shutil, "which", return_value=None), \
+                mock.patch.object(self.m, "_wsl_distro", return_value=None):
+            r = self._call(Path(tmp), "trivy", {"path": "."})
+            self.assertTrue(r["result"]["isError"])
+            self.assertIn("absent", r["result"]["content"][0]["text"])
+
+    def test_secrets_masques(self):
+        findings = [{"RuleID": "aws-key", "Secret": "AKIA-SECRET",
+                     "Match": "AKIA-SECRET", "File": "a.py", "StartLine": 3,
+                     "Entropy": 4.2}]
+        got = self.m._redact_gitleaks(findings)
+        self.assertEqual(got, [{"RuleID": "aws-key", "File": "a.py",
+                                "StartLine": 3, "Entropy": 4.2}])
+        self.assertNotIn("AKIA-SECRET", json.dumps(got))
+
+    def test_trivy_secret_masque(self):
+        payload = {"Results": [{"Secrets": [
+            {"RuleID": "aws", "Match": "AKIA-SECRET", "Title": "AWS key"}]}]}
+        got = self.m._redact_trivy(payload)
+        self.assertNotIn("AKIA-SECRET", json.dumps(got))
+        self.assertEqual(got["Results"][0]["Secrets"][0]["RuleID"], "aws")
+
+
 class TestState(unittest.TestCase):
     def test_roundtrip(self):
         from state import default_state, load_state, save_state
@@ -3218,6 +3389,7 @@ class TestChatSessionApi(unittest.TestCase):
         """Une page contient des tours complets et un curseur stable."""
         import sqlite3
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         db.execute("CREATE TABLE message (id text primary key, session_id text,"
                    " data text, time_created integer)")
         roles = ["user", "assistant", "user", "assistant", "user", "assistant"]
@@ -3252,6 +3424,7 @@ class TestChatSessionApi(unittest.TestCase):
         """Sessions et messages sont comptés pour le seul projet demandé."""
         import sqlite3
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         db.execute("CREATE TABLE session (id text primary key, directory text)")
         db.execute("CREATE TABLE message (id text primary key, session_id text)")
         db.executemany("INSERT INTO session VALUES (?,?)",
@@ -3266,6 +3439,7 @@ class TestChatSessionApi(unittest.TestCase):
         import sqlite3
         from datetime import datetime
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         db.execute("CREATE TABLE session (id text primary key, directory text, agent text)")
         db.execute("CREATE TABLE message (session_id text, time_created integer, data text)")
         db.executemany("INSERT INTO session VALUES (?,?,?)",
@@ -3786,6 +3960,7 @@ class TestPartConversion(unittest.TestCase):
         """L'activité horaire est agrégée en SQL, hors pagination."""
         import sqlite3
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         db.execute("CREATE TABLE part (session_id text, time_created integer)")
         db.executemany("INSERT INTO part VALUES (?,?)", [
             ("s1", 3600000 + 10), ("s1", 3600000 + 20),
@@ -3798,6 +3973,7 @@ class TestPartConversion(unittest.TestCase):
         """La répartition des tokens couvre tous les messages de la session."""
         import sqlite3
         db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
         db.execute("CREATE TABLE message (session_id text, data text)")
         db.executemany("INSERT INTO message VALUES (?,?)", [
             ("s1", json.dumps({"role": "assistant", "tokens": {

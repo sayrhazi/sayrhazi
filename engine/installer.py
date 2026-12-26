@@ -45,8 +45,10 @@ def install_project(project: Path, core: Path) -> None:
     for name, dest in (("AGENTS.md", project / "AGENTS.md"),
                        ("sayrhazi.yaml", opencode / "sayrhazi.yaml"),
                        ("opencode.json", opencode / "opencode.json"),
-                       ("workflow.yaml", opencode / "workflow.yaml")):
+                       ("workflow.yaml", opencode / "workflow.yaml"),
+                       ("semgrep.yml", opencode / "security" / "semgrep.yml")):
         if not dest.is_file():
+            dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(templates / name, dest)
 
     added, backup, mwarns = migrate_config(
