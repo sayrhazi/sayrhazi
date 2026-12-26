@@ -31,8 +31,15 @@ output:
     - CORRECTIONS NÉCESSAIRES
 permissions:
   code: none
+tools:
+  optional:
+    - security_versions
+    - security_semgrep
+    - security_trivy
+    - security_gitleaks
 rules:
   - audit limite aux zones concernees
   - aucun secret revele dans le rapport
+  - outils de scan en lecture seule : jamais de correction ni de scan reseau
   - suggere le proprietaire du correctif (next_agents), sans lancer d'agent
   - fullstack : audite les deux sections (frontend Ali, backend Bamse) et leurs interactions, et liste les surfaces examinees et non couvertes

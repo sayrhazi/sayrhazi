@@ -1,0 +1,20 @@
+# Regles Semgrep par defaut Sayrhazi (jeu minimal, volontairement conservateur).
+# Installees dans .opencode/security/semgrep.yml si absent ; jamais ecrasees.
+# Etendez par projet : ajoutez vos regles ici ou pointez config= vers un
+# fichier local precis. Aucune regle distante (registry) n'est admise.
+rules:
+  - id: eval-usage
+    languages: [javascript, typescript, python]
+    message: "eval() execute du code arbitraire : injection de code quasi certaine, a proscrire."
+    severity: ERROR
+    pattern: eval(...)
+  - id: function-constructor
+    languages: [javascript, typescript]
+    message: "new Function() compile du code arbitraire, equivalent a eval()."
+    severity: ERROR
+    pattern: new Function(...)
+  - id: hardcoded-secret
+    languages: [javascript, typescript, python]
+    message: "Valeur sensible affectee en clair dans le code : charger depuis l'environnement ou un coffre."
+    severity: WARNING
+    pattern-regex: (?i)(password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*['"][^'"]{8,}['"]

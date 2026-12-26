@@ -7,7 +7,8 @@ precedentes. Migre `.opencode/sayrhazi.yaml` en douceur : cles manquantes du
 template ajoutees (avec backup horodate dans backup/), valeurs existantes
 jamais ecrasees, ligne `version:` alignee sur le noyau. Merge aussi les regles
 par defaut manquantes dans `.opencode/opencode.json` (question/external_directory
-a `ask`, pret a l'emploi ; valeurs existantes jamais ecrasees). Preserve le
+a `ask`, serveurs MCP du template absents avec leur refus global ; pret a
+l'emploi, valeurs existantes jamais ecrasees). Preserve le
 reste (AGENTS.md, resume/, history/, features/). Signale les agent/*.md orphelins.
 
 Usage :
@@ -27,6 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_sync import read_model, write_model, sync_home_opencode
 from gitignore import ensure_gitignore
+from permissions import mcp_servers, permission_pairs
 from skill_registry import install_skills
 
 VERSION_RE = re.compile(r'^\s*version:\s*"([^"]+)"\s*(#.*)?$', re.MULTILINE)
@@ -154,8 +156,20 @@ def migrate_config(inst_path: Path, tmpl_path: Path, history_dir: Path) -> tuple
 
 
 def _merged_opencode_defaults(payload: dict) -> list[str]:
-    """Renvoie les ajouts à faire et modifie payload sur place."""
+    """Renvoie les ajouts à faire et modifie payload sur place.
+
+    Respecte le format présent dans le fichier : règles ordonnées V2
+    (`permissions`) si elles existent, sinon l'ancien objet `permission` (V1,
+    encore accepté). Aucune migration forcée de la configuration utilisateur.
+    """
     added: list[str] = []
+    rules = payload.get("permissions")
+    if isinstance(rules, list):
+        for action, effect in (("external_directory", "ask"), ("question", "ask")):
+            if not any(isinstance(r, dict) and r.get("action") == action for r in rules):
+                rules.append({"action": action, "resource": "*", "effect": effect})
+                added.append(f"permissions {action} = {effect!r}")
+        return added
     perm = payload.setdefault("permission", {})
     defaults = {
         "external_directory": "ask",
@@ -168,7 +182,79 @@ def _merged_opencode_defaults(payload: dict) -> list[str]:
     return added
 
 
-def migrate_opencode_json(opencode_path: Path, history_dir: Path) -> list[str]:
+def _merged_mcp_defaults(payload: dict, template: dict) -> list[str]:
+    """Propage les serveurs MCP du template absents du projet (+ refus globaux).
+
+    Le bloc serveurs est normalisé sous `mcp.servers` (forme du template,
+    acceptée par OpenCode V1) : les entrées directes V1 y sont déplacées et
+    `enabled: false` devient `disabled: true`, valeurs préservées. Les règles
+    de permission gardent le format déjà présent (`permissions` V2 ou objet
+    `permission` V1). Jamais d'écrasement : un serveur déjà déclaré (même
+    désactivé) et une règle déjà présente pour l'action restent tels quels.
+    """
+    added: list[str] = []
+    if not isinstance(template, dict):
+        return added
+    tmpl_mcp = template.get("mcp")
+    tmpl_servers = tmpl_mcp.get("servers") if isinstance(tmpl_mcp, dict) else None
+    if not isinstance(tmpl_servers, dict):
+        tmpl_servers = ({k: v for k, v in tmpl_mcp.items() if k != "timeout"}
+                        if isinstance(tmpl_mcp, dict) else {})
+    mcp = payload.get("mcp")
+    if isinstance(mcp, dict) and any(k not in ("servers", "timeout") for k in mcp):
+        servers: dict = {}
+        extra: dict = {}
+        declared: dict = {}
+        for key, val in mcp.items():
+            if key == "servers" and isinstance(val, dict):
+                declared = val
+            elif key != "timeout" and isinstance(val, dict):
+                servers[key] = val
+            else:
+                extra[key] = val
+        servers.update(declared)
+        for cfg in servers.values():
+            if isinstance(cfg, dict) and "enabled" in cfg:
+                if cfg.get("enabled") is False and "disabled" not in cfg:
+                    cfg["disabled"] = True
+                del cfg["enabled"]
+        mcp = {**extra, "servers": servers}
+        payload["mcp"] = mcp
+        added.append("mcp normalise sous mcp.servers")
+    existing = set(mcp_servers(payload))
+    for name, cfg in tmpl_servers.items():
+        if name in existing:
+            continue
+        if not isinstance(mcp, dict):
+            mcp = {"servers": {}}
+            payload["mcp"] = mcp
+        elif not isinstance(mcp.get("servers"), dict):
+            mcp["servers"] = {}
+        mcp["servers"][name] = cfg
+        existing.add(name)
+        added.append(f"mcp server {name} (nouveau)")
+    if not existing:
+        return added
+    pairs = permission_pairs(payload)
+    rules = payload.get("permissions")
+    for name in sorted(existing):
+        action = name + "_*"
+        if any(a == action for a, _ in pairs):
+            continue
+        if isinstance(rules, list):
+            rules.append({"action": action, "resource": "*", "effect": "deny"})
+        else:
+            perm = payload.setdefault("permission", {})
+            if not isinstance(perm, dict):
+                continue
+            perm[action] = "deny"
+        pairs.append((action, "deny"))
+        added.append(f"permission {action} = 'deny' (refus global)")
+    return added
+
+
+def migrate_opencode_json(opencode_path: Path, history_dir: Path,
+                          template: dict | None = None) -> list[str]:
     """Ajoute les regles par defaut manquantes a .opencode/opencode.json.
 
     N'ecrase rien de ce que l'utilisateur a configure : seules les cles
@@ -189,6 +275,8 @@ def migrate_opencode_json(opencode_path: Path, history_dir: Path) -> list[str]:
     if not isinstance(payload, dict):
         return []
     added = _merged_opencode_defaults(payload)
+    if template is not None:
+        added += _merged_mcp_defaults(payload, template)
     if not added:
         return []
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -266,6 +354,16 @@ def main() -> int:
         shutil.copy2(models_registry, opencode / "models.yaml")
         updated += 1
 
+    # Règles Semgrep par défaut : créées seulement si absentes (un projet
+    # peut vouloir son propre jeu ; jamais écrasées).
+    semgrep_rules = core / "runtimes" / "opencode" / "templates" / "semgrep.yml"
+    semgrep_dest = opencode / "security" / "semgrep.yml"
+    if semgrep_rules.is_file() and not semgrep_dest.is_file():
+        semgrep_dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(semgrep_rules, semgrep_dest)
+        print("  + security/semgrep.yml (regles Semgrep par defaut)")
+        updated += 1
+
     # Skills du noyau : copiees si absentes, jamais ecrasees (les skills du
     # projet vivent dans .opencode/skills/local/).
     skills_installed = install_skills(core, root)
@@ -328,7 +426,14 @@ def main() -> int:
         print(f"version alignee : {cur} -> {latest}")
 
     opencode_json = opencode / "opencode.json"
-    for a in migrate_opencode_json(opencode_json, opencode / "backup"):
+    tmpl_opencode_json = core / "runtimes" / "opencode" / "templates" / "opencode.json"
+    template_payload = {}
+    try:
+        import json as _json
+        template_payload = _json.loads(tmpl_opencode_json.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        template_payload = {}
+    for a in migrate_opencode_json(opencode_json, opencode / "backup", template_payload):
         print("  + opencode.json " + a)
 
     core_names = {p.name for p in adapter_agents.glob("*.md")}

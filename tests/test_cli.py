@@ -48,6 +48,20 @@ class TestCli(unittest.TestCase):
             self.assertTrue((Path(tmp) / ".opencode" / "workflow.yaml").is_file())
             self.assertTrue((Path(tmp) / ".opencode" / "models.yaml").is_file())
 
+    def test_mcp_security_stdio(self):
+        import json
+        payload = ('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n'
+                   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n')
+        r = subprocess.run(MAIN + ["mcp", "security"], input=payload,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # Tout stdout doit être du JSON-RPC : aucune annonce parasite.
+        lines = [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+        self.assertEqual([m["id"] for m in lines], [1, 2])
+        self.assertEqual(lines[0]["result"]["serverInfo"]["name"], "sayrhazi-security")
+        self.assertEqual([t["name"] for t in lines[1]["result"]["tools"]],
+                         ["versions", "semgrep", "trivy", "gitleaks"])
+
     def test_check_non_installe(self):
         with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run(MAIN + ["check", "--project", tmp], capture_output=True, text=True)
