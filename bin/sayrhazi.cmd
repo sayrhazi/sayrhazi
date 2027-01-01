@@ -1,4 +1,4 @@
 @echo off
 rem Lanceur CMD du depot Sayrhazi (machine de developpement du noyau).
 rem Placez <depot>\bin en tete du PATH pour que CMD utilise le depot.
-python "%~dp0..\cli\main.py" %*
+node "%~dp0..\dist\cli\main.js" %*

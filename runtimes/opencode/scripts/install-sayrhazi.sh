@@ -47,16 +47,42 @@ if [[ -e "$SOURCE_ROOT/core/runtime/models.yaml" && ! -e "$OPENCODE_DIR/models.y
   cp "$SOURCE_ROOT/core/runtime/models.yaml" "$OPENCODE_DIR/models.yaml"
 fi
 
-# .gitignore de .opencode (OpenCode + Sayrhazi).
-if command -v python3 >/dev/null 2>&1; then
-  python3 "$SOURCE_ROOT/engine/gitignore.py" --opencode "$OPENCODE_DIR" || true
+# .gitignore de .opencode (OpenCode + Sayrhazi) - equivalent natif de
+# ensureGitignore (engine/install/gitignore.ts), sans dependance externe.
+GI_FILE="$OPENCODE_DIR/.gitignore"
+GI_CREATED=0
+[[ -e "$GI_FILE" ]] || GI_CREATED=1
+GI_ENTRIES=(state/ backup/)
+if [[ "$GI_CREATED" -eq 1 ]]; then
+  GI_ENTRIES=(node_modules package.json package-lock.json bun.lock .gitignore "${GI_ENTRIES[@]}")
+fi
+GI_MISSING=0
+for e in "${GI_ENTRIES[@]}"; do
+  if [[ "$GI_CREATED" -eq 0 ]] && grep -qxF "$e" "$GI_FILE" 2>/dev/null; then
+    :
+  else
+    GI_MISSING=1
+  fi
+done
+if [[ "$GI_MISSING" -eq 1 ]]; then
+  if [[ "$GI_CREATED" -eq 1 ]]; then
+    printf '# OpenCode\n' > "$GI_FILE"
+  else
+    printf '\n' >> "$GI_FILE"
+  fi
+  for e in "${GI_ENTRIES[@]}"; do
+    grep -qxF "$e" "$GI_FILE" 2>/dev/null || printf '%s\n' "$e" >> "$GI_FILE"
+  done
 fi
 
 # Le dossier personnel OpenCode (~/.opencode/agent) reflete le projet :
 # OpenCode y lit le `model:` de chaque agent au lancement.
-if command -v python3 >/dev/null 2>&1; then
-  python3 "$SOURCE_ROOT/engine/agent_sync.py" --project "$PROJECT_PATH" --core "$SOURCE_ROOT" || true
-fi
+mkdir -p "$HOME/.opencode/agent" || true
+for name in ali.md bamse.md hadji.md hifadhui.md nasuya.md zawadi.md; do
+  if [[ -e "$AGENT_DIR/$name" ]]; then
+    cp "$AGENT_DIR/$name" "$HOME/.opencode/agent/$name" || true
+  fi
+done
 
 echo "Sayrhazi installé dans: $PROJECT_PATH"
 echo "À compléter: $OPENCODE_DIR/sayrhazi.yaml"

@@ -38,7 +38,7 @@ Chaque probleme : fichier et ligne, scenario, impact, correctif propose. Pas de 
 - `VALIDÉ AVEC RÉSERVES` : non bloquant, a suivre.
 - `CORRECTIONS NÉCESSAIRES` : au moins un `HAUTE` ou `CRITIQUE`.
 
-Precise le destinataire des corrections : frontend -> Ali, backend -> Bamse, contrat ou parcours -> Lawibrahim.
+Precise le destinataire des corrections : frontend -> Ali, backend -> Bamse, contrat ou parcours -> Nasuya.
 
 ## Auto-controle
 

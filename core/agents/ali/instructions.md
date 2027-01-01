@@ -73,7 +73,7 @@ checklist: {id: OK, autre: N/A}   (uniquement si checklist de skills active)
 completed_at: "<horodatage ISO 8601 réel>"
 summary: <une phrase>
 ```
-- Si le scope est `design` visuel classique (pas de scope déclaré) : archive l'ancien `.opencode/resume/frontend.txt` dans `.opencode/history/frontend-log.md`, puis remplace `frontend.txt` par le dernier état.
+- Si aucun scope n'est déclaré (tâche classique) : archive l'ancien `.opencode/resume/frontend.txt` dans `.opencode/history/frontend-log.md`, puis écris le nouvel état dans `.opencode/resume/frontend.txt`.
 
 Le rapport indique le nom du projet, la tâche, les maquettes et specs (écrans, composants, responsive, thèmes), les fichiers créés ou modifiés, les skills appliquées, les limites et l'auto-évaluation `PROPOSÉ` ou `CONFORME`. `CONFORME` est ton jugement sur ta conception, jamais une validation QA : seul Zawadi émet `VALIDÉ` dans `qa.txt`, et un point non conforme qu'elle relève te renvoie en rework.
 

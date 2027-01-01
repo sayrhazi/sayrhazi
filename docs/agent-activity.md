@@ -30,13 +30,14 @@ servent que l'aperçu de trace de la page Activité.
   dépendance externe (`psutil`) ou des commandes système fragiles.
 - Pas d'état de navigateur global. Un badge navigateur n'apparaît que si un
   outil de navigateur (Playwright) a réellement été appelé dans la session.
-- Aucune donnée inventée : tout vient des `part`/`message` OpenCode, de
-  `/session/status`, `/permission`, `/question` ou du flux SSE.
+- Aucune donnée inventée : tout vient des `session_part`/`session_message`
+  OpenCode v2, de `/api/session/active`, des listes de permissions et de
+  formulaires, ou du flux SSE `/api/event` adapté.
 - Aucun nouveau contrat backend tant que les routes existantes suffisent.
 
 ## Principes
 
-1. **Périmètre projet.** La racine est `ServerHandler.project_root`. Une
+1. **Périmètre projet.** La racine est celle du projet servi par le dashboard. Une
    session du projet est une session dont `session.directory` vaut cette
    racine (barres obliques normalisées), comme pour l'historique du chat
    (`get_chat_history`). Les sessions enfants d'un sous-agent appartiennent
@@ -47,14 +48,16 @@ servent que l'aperçu de trace de la page Activité.
 3. **Rendu côté client.** Le DOM du chat est construit dans
    `runtimes/opencode/scripts/static/sayrhazi-server.js` ; le backend ne
    fournit que les données déjà exposées.
-4. **Dépendances.** Côté Python, la stdlib reste la règle. Côté navigateur,
+4. **Dépendances.** Côté serveur, Node.js et sa stdlib (`node:sqlite`
+   inclus) restent la règle. Côté navigateur,
    une bibliothèque JS locale est acceptée quand elle apporte un résultat net :
    les graphiques utilisent **Chart.js**, vendorisé dans `static/` (aucun CDN,
    l'interface doit fonctionner hors ligne). Toute dépendance est versionnée,
    chargée depuis le serveur Sayrhazi et documentée.
 5. **Cohérence live/rechargement.** Un item streamé et le même item relu après
-   rechargement passent par la même conversion (`_part_to_item`) : les
-   familles et les compteurs doivent être identiques dans les deux cas.
+   rechargement passent par la même conversion (`buildToolItem` pour le flux,
+   `transformStoredMessages` pour la relecture) : les familles et les
+   compteurs doivent être identiques dans les deux cas.
 6. **Masquer n'est pas ignorer.** Un filtre retire l'élément de l'affichage
    mais l'état continue d'être mis à jour en mémoire.
 
@@ -220,8 +223,9 @@ Interaction :
 
 Sources :
 
-- `session.status` du flux SSE de session ;
-- `message.part.updated` / `part` du flux de la session ouverte ;
+- kinds `busy`/`idle` du flux adapté (de `session.execution.*` v2) ;
+- événements `session.text.*` / `session.tool.*` adaptés en items, et
+  `session_part` relu en base ;
 - `/api/chat/session-status` à l'ouverture et à la reconnexion ;
 - `/api/chat/session/:id/pending` pour les badges ;
 - `/api/chat/session/:id/info` pour l'usage ;
@@ -318,9 +322,10 @@ Interface de la page, de haut en bas :
 
 Sources et lecture :
 
-- Base OpenCode en lecture seule (`session`, `message`, `part`) avec le même
-  filtre `directory` que l'historique du chat.
-- `/session/status`, `/permission`, `/question` pour l'état courant.
+- Base OpenCode v2 en lecture seule (`session_v2`, `session_message`,
+  `session_part`) avec le même filtre `directory` que l'historique du chat.
+- `/api/session/active`, listes de permissions et de formulaires pour
+  l'état courant.
 - Aucun accès aux processus de la machine.
 
 Critères d'acceptation :
@@ -362,9 +367,9 @@ Lots 1 à 3 : code et tests unitaires en place ; validation visuelle dans un
 navigateur réel à faire (QA). Lot 4 : cartes de KPI par agent, panneau de
 détail et six graphiques Chart.js en place ; tableau triable restant.
 
-Chaque lot passe `python tests/test_core.py`,
-`node tests/chat_frontend_sim.js <sayrhazi-server.js>`, puis les suites
-d'intégration et CLI quand le backend change.
+Chaque lot passe `yarn test` (compilation `tsc` + `node --test`),
+`node tests/chat_frontend_sim.cjs runtimes/opencode/scripts/static/sayrhazi-server.js`,
+puis les suites d'intégration et CLI quand le backend change.
 
 ## Risques et décisions ouvertes
 

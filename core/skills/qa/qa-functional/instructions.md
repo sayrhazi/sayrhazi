@@ -40,7 +40,7 @@ Pour chaque fonction du plan ou du cahier des charges :
 
 - `CRITIQUE / HAUTE / MOYENNE / FAIBLE` avec ecran et etapes.
 - Verdict : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES`, `CORRECTIONS NÉCESSAIRES`, ou `À COMPLÉTER` si le parcours n'a pas pu etre observe.
-- Ne corrige pas le code ; renvoie au proprietaire (frontend Ali, backend Bamse, contrat Lawibrahim).
+- Ne corrige pas le code ; renvoie au proprietaire (frontend Ali, backend Bamse, contrat Nasuya).
 
 ## Auto-controle
 
