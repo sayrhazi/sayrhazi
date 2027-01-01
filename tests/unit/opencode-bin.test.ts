@@ -15,10 +15,10 @@ test("linux : commande opencode directe, sans shell", () => {
 });
 
 test("windows : binaire opencode.exe trouvé dans le PATH", () => {
-  const spec = resolveOpencodeSpawn(4096, { PATH: "C:\\tools\\bin" }, "win32", (p) =>
+  const spec = resolveOpencodeSpawn(4096, { PATH: "toolsbin" }, "win32", (p) =>
     norm(p).endsWith("opencode.exe"),
   );
-  assert.ok(norm(spec.command).endsWith("C:/tools/bin/opencode.exe"), spec.command);
+  assert.ok(norm(spec.command).endsWith("toolsbin/opencode.exe"), spec.command);
   assert.equal(spec.shell, false);
 });
 
