@@ -4,7 +4,7 @@ Les rapports courants se trouvent dans `.opencode/resume/`. Ils décrivent uniqu
 
 | Fichier | Auteur | Fonction |
 |---|---|---|
-| `plan.txt` | Lawibrahim | décisions en cours et contexte validé |
+| `plan.txt` | Nasuya | décisions en cours et contexte validé |
 | `frontend.txt` | Ali | état de l'implémentation frontend (scope `frontend`) |
 | `backend.txt` | Bamse | état de l'implémentation backend (scope `backend`) |
 | `review.txt` | Hadji | verdict qualité et corrections |
@@ -24,7 +24,7 @@ Les journaux recommandés sont `build-log.md`, `design-log.md`, `review-log.md`,
 * Section `## Étape frontend - Ali` : `agent: build-front`, `stage_status`, `completed_at`, `summary`, etc. Seul Ali peut mettre à jour cette section. Les anciens rapports `agent: frontend` restent lisibles.
 * Section `## Étape backend - Bamse` : `agent: build-back`, `stage_status`, `completed_at`, `summary`, etc. Seul Bamse peut mettre à jour cette section. Les anciens rapports `agent: backend` restent lisibles.
 
-La mise à jour est non destructive : modifier une section préserve intégralement l'autre. Validateur : `engine/fullstack.py` (`read_fullstack`, `update_section`, `validate_fullstack`). `tunda`/`checker` signalent les violations sans bloquer.
+La mise à jour est non destructive : modifier une section préserve intégralement l'autre. Validateur : `engine/fullstack/fullstack.ts` (`readFullstack`, `updateSection`, `validateFullstack`). `tunda`/`checker` signalent les violations sans bloquer.
 
 ## Etats de controle
 
@@ -37,11 +37,11 @@ Chaque controle de verification possede un etat explicite, declare dans `plan.tx
 
 Les noms de controles connus : `review` (Hadji), `security` (Hifadhui), `visual_qa` (Zawadi), `integrated` (parcours complet).
 
-Le champ optionnel `controls_required` liste les controles obligatoires pour la tâche. Un controle requis en attente ou marque `Non requis` est signale par `validate_task` et par `tunda`/`checker`. Un controle absent ou en attente ne vaut jamais OK.
+Le champ optionnel `controls_required` liste les controles obligatoires pour la tâche. Un controle requis en attente ou marque `Non requis` est signale par `validateTask` et par `tunda`/`checker`. Un controle absent ou en attente ne vaut jamais OK.
 
 ## Contrat minimal d'un rapport
 
-Cinq champs sont requis, sur leurs propres lignes (référence normative : `core/schemas/report.schema.yaml`, validateur : `engine/report.py`) :
+Cinq champs sont requis, sur leurs propres lignes (référence normative : `core/schemas/report.schema.yaml`, validateur : `engine/reports/report.ts`) :
 
 ```text
 task_id: FEATURE-001
@@ -66,7 +66,7 @@ Les problèmes sont classés `CRITIQUE`, `HAUTE`, `MOYENNE` ou `FAIBLE`. Un rapp
 
 `TERMINÉ` décrit l'achèvement d'un travail, `VALIDÉ` décrit un verdict : ne pas les mélanger.
 
-* Lawibrahim (`plan.txt`, auteur `architect`) : `À IMPLÉMENTER`, `INFORMATIF`, `VALIDÉ` (décision prise, déclenche l'implémentation).
+* Nasuya (`plan.txt`, auteur `architect`) : `À IMPLÉMENTER`, `INFORMATIF`, `VALIDÉ` (décision prise, déclenche l'implémentation).
 * Ali (`frontend.txt`, auteur `build-front`) : `EN COURS`, `TERMINÉ` ou `BLOQUÉ` pour l'avancement, plus l'auto-évaluation `verdict: PROPOSÉ | CONFORME`. `CONFORME` est le jugement d'Ali sur sa conception, jamais une validation QA.
 * Bamse (`backend.txt`, auteur `build-back`) : `EN COURS`, `TERMINÉ` ou `BLOQUÉ`.
 * Hadji (`review.txt`) et Hifadhui (`security.txt`) : `VALIDÉ`, `VALIDÉ AVEC RÉSERVES` ou `CORRECTIONS NÉCESSAIRES`.
@@ -91,11 +91,11 @@ Un scope invalide est signalé par `validate_task` et par `tunda`/`checker`, san
 ### Champs de décision du plan
 
 - `frontend_qa` : `avant_backend` (Zawadi controle l'interface avant Bamse), `apres_integration` (QA reportee apres le backend, jamais comptee comme reussie entre-temps) ou `non_requise`.
-- `correction_agent` (ou `next_agents` en en-tete) : role(s) designes par le triage de Lawibrahim apres un verdict non conforme (`build-front`, `build-back`, les deux). Le watcher route le rework a partir de cette decision, pas du rapport du controleur.
+- `correction_agent` (ou `next_agents` en en-tete) : role(s) designes par le triage de Nasuya apres un verdict non conforme (`build-front`, `build-back`, les deux). Le watcher route le rework a partir de cette decision, pas du rapport du controleur.
 - `controls_to_replay` : controles a rejouer apres la correction (`review`, `security`, `visual_qa`, `integrated`).
 - `reprise` : jeton stable de la decision (ex. `R-FEATURE-001-1`). Le watcher le consomme une seule fois : une reprise livree n'est plus relancee au redemarrage, meme si le plan est edite ensuite. Un nouveau verdict posterieur a la decision exige une nouvelle reprise (triage).
 
-Ces champs sont valides par `validate_task` (`engine/report.py`).
+Ces champs sont valides par `validateTask` (`engine/reports/report.ts`).
 
 ## Validation avant transition (8 points)
 

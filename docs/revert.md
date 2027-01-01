@@ -1,8 +1,12 @@
 # Revert / Undo natifs d'OpenCode
 
-> Brouillon d'investigation. État au 2026-11-13, à partir d'OpenCode 1.19.0
-> (port 4096, `/doc` OpenAPI). Aucune implémentation Sayrhazi engagée pour
-> l'instant. À compléter après vérification TUI + test réel.
+> Mis à jour le 2026-12-28 pendant la migration OpenCode v2 : la voie
+> « staged » est retenue et implémentée (banc OpenCode 2.7.0, OpenAPI relu
+> via `GET /openapi.json`). Sayrhazi expose
+> `/api/chat/session/:id/revert/stage`, `/clear` et `/commit` en
+> pass-through via `runtimes/opencode/server/opencode-client.ts`. La voie
+> « legacy » décrite plus bas n'existe plus en v2. Vérification TUI réelle
+> toujours à compléter.
 
 ## Mission
 
@@ -27,26 +31,22 @@ SQLite, n'invente pas de snapshots, ne restaure pas les fichiers.
 - Sayrhazi = HTTP orchestration + présentation.
 - Pas d'ajout de snapshots parallèles à Sayrhazi.
 - Pas d'écriture directe dans la base OpenCode par Sayrhazi.
-- Pas de Revert manuellement reprogrammé en Python (ni repli, ni raccourci).
+- Pas de Revert manuellement reprogrammé côté Sayrhazi (ni repli, ni raccourci).
 
-## Endpoints natives trouvés dans OpenCode 1.19.0
+## Endpoints natifs en OpenCode v2 (2.7.0)
 
-(Question vérifiée par inspection de `/doc` le 2026-11-13 ; aucun appel
-exécuté sur la session Sarhi.)
+(Vérifiés par inspection de `/openapi.json` sur le banc v2, 2026-12-28 ;
+le serveur exige l'authentification Basic `opencode:<mot de passe>` et le
+répertoire explicite `location.directory`.)
 
-### Voie "legacy", un seul POST `/session/{sessionID}/revert`
+### Voie "legacy" : supprimée en v2
 
-```
-POST /session/{sessionID}/revert
-  ?directory=<path>                 (optionnel)
-  body: { "messageID": "msg_..." | "msg_...", "partID": "prt_..." }
-  réponses : 200 OK (Session mise à jour), 400 InvalidRequest,
-             404 NotFound, 409 SessionBusyError
-  description : "Revert a specific message in a session, undoing its effects
-                and restoring the previous state."
-```
+En 1.19.0, un seul POST `/session/{sessionID}/revert` (body `messageID`)
+appliquait directement le revert. Cet endpoint n'existe plus en v2 : seule
+la voie staged ci-dessous subsiste, ainsi que `/unrevert` legacy absent —
+le redo naturel est `clear` avant `commit`.
 
-### Voie "staged / v2", deux temps
+### Voie "staged / v2", deux temps (retenue)
 
 Un Revert se fait en deux temps : `/stage` (annule rien, affiche le plan) puis
 `/commit` (applique vraiment). Un `/clear` avant `commit` annule la mise en
@@ -75,17 +75,17 @@ POST /api/session/{sessionID}/revert/commit
 ```
 
 Un seul genre de session ne peut avoir qu'un seul revert staged à la fois
-(State unique). `session.revert` sur la réponse `GET /session/{id}` porterait
-ce marqueur (`{ "messageID": "msg_...", "partID"?: "prt_...", "snapshot": "...",
-"diff": "..." }`).
+(State unique). Le marqueur de revert en scène est porté par l'état de la
+session (`RevertState` ci-dessous).
 
 ### Undo / redo express
 
-- `/session/{sessionID}/unrevert` (legacy) - "Restore all previously reverted messages in a session."
 - `/api/session/{sessionID}/revert/clear` (v2) - annule la mise en scène (pas de commit).
 - `/api/session/{sessionID}/revert/commit` (v2) - valide l'opération.
 
 Aucun endpoint `/redo` textuel - la voie de redo naturelle est `commit`.
+Aucun `/unrevert` en v2 : une fois commité, le revert suit le parcours
+natif d'OpenCode.
 
 ## `RevertState` schéma observable
 
@@ -97,50 +97,50 @@ Aucun endpoint `/redo` textuel - la voie de redo naturelle est `commit`.
   files?:   [FileDiff] }
 ```
 
-## Événements SSE rencontrés dans le schéma
+## Événements SSE
 
-Noms observés sous les `type`s :
+Noms observés dans le schéma OpenAPI 1.19 (à revalider en v2) :
 
 - `session.next.revert.staged`
 - `session.next.revert.committed`
 - `session.next.revert.cleared`
 - `sync.session.next.revert.committed.1`
 
-Ces noms devraient apparaître sur `/api/chat/session/event` une fois un
-Revert exécuté. Ils ne sont pas encore validés d'après la trace OpenCode
-de Sarhi.
+Sayrhazi ne consomme pas ces événements : après `stage`/`clear`/`commit`,
+le front recharge la discussion (les messages masqués sont exclus par la
+requête messages). Aucun événement de revert n'a été observé dans les
+captures v2 (`tests/fixtures/events-v2/`).
 
-## Ce que Sayrhazi doit vérifier avant d'implémenter
+## Décisions prises (2026-12-28, migration v2)
 
 ### Deux architectures possibles
 
-Voie one-step (legacy) :
+Voie one-step (legacy) : supprimée en v2, abandonnée.
 
-Sayrhazi map -> POST /session/{id}/revert  avec body messageID.
-Sayrhazi doit trouver le vrai `msg_…` OpenCode correspondant. Simple, opaque,
-pas de notion de stage.
-
-Voie staged :
+Voie staged (**retenue et implémentée**) :
 
 - Sayrhazi appelle `/stage` pour détecter la cible et demander à OpenCode
   l'aperçu du Revert, via le `RevertState` retourné.
-- Dit « Valider » → Sayrhazi appelle `/commit` (ou abandonne).
+- Dit « Valider » → Sayrhazi appelle `/commit` (ou abandonne via `/clear`).
 - Mieux adapté à la « Redo »/undo d'un revert non validé.
 
-### Questions à fermer avant Phase 1→2
+### Questions fermées
 
-1. ** Sayrhazi conserve-t-il le vrai `msg_…` OpenCode sur ses messages ?**
-   Sayrhazi affiche `message_id` synthétique (ex : id OpenCode) mais il faut
-   vérifier que celui-ci est bien un vrai `msg_…` OpenCode + `partID` par part.
-2. ** Faut-il la voie legacy ou staged ?**
-   Deux modes possibles - décisifs pour les boutons undo/commit/clear.
-3. **Quand et comment restaurer les fichiers ?**
-   `files: bool` sur `/stage`. À vérifier si Sayrhazi appelle avec `true`
-   (fichiers restaurés au moment du stage) ou `false` (restaurés au commit).
-4. ** Sayrhazi branchement sur `/event`** pour suivre
-   `session.next.revert.staged|cleared|committed`.
-5. ** Sync avec la sidebar**. Aucun autre effet (suppression de session,
-   renommage natif) ne doit être impacté par ces événements.
+1. **Sayrhazi conserve-t-il le vrai `msg_…` OpenCode sur ses messages ?**
+   Oui : `message_id` est l'identifiant réel de `session_message` (lu en
+   base v2), et chaque part garde son `partID`.
+2. **Voie legacy ou staged ?** Staged (seule disponible en v2).
+3. **Quand restaurer les fichiers ?** L'option `files: bool` du `/stage`
+   demande à OpenCode d'appliquer ou non les changements de fichiers ;
+   Sayrhazi expose l'aperçu avant commit pour laisser l'utilisateur
+   décider.
+4. **Branchement sur les événements de revert ?** Non consommés (voir
+   section Événements) : le front recharge après chaque opération.
+5. **Sync avec la sidebar** : aucun effet annexe attendu ; le cycle de vie
+   des discussions reste porté par le flux adapté.
+
+Reste à valider en conditions réelles : parcours TUI complet sur une vraie
+session (aperçu, commit, reprise de conversation).
 
 ## Risques identifiés (multi-agent)
 
@@ -155,24 +155,25 @@ sur le même fichier dans la même session. Sayrhazi doit documenter la
 contrainte : « en cas de travail concurrent, un Revert peut produire un état
 partiellement cassé ; le snapshot natif ne sait pas séparer les agents. »
 
-## Prochaines étapes précises
+## État d'implémentation
 
-1. Contester la reconnaissance du vrai `message_id` par Sayrhazi
-   (`GET /api/chat/session/{id}/messages` - chercher `msg_`). Envisager au
-   besoin de lever `message_id` plus haut, ou de les ré-extraire directement
-   de la base opensource. Sayrhazi le fait déjà pour `seq`/`parent_id`.
-2. Tester sur `Sarhi` : un Revert via curl (pas encore fait) :
-   POST /session/{id}/revert avec `{"messageID": "msg_..."}` - observer
-   comportement (200 / 409 / autre) avant code Sayrhazi.
-3. Si voie staged retenue, trois routes Sayrhazi nécessaires :
-   `/api/chat/session/:id/revert/stage`, `/clear`, `/commit` (proxy + pass-through).
+1. Routes Sayrhazi livrées (proxy + pass-through) :
+   `/api/chat/session/:id/revert/stage`, `/clear`, `/commit`, via
+   `revertStage`/`revertClear`/`revertCommit` du client v2.
+2. `message_id` réels repris de la base v2 (`session_message`) ;
+   `seq`/`parent_id` dérivés comme avant (parent = dernier message
+   utilisateur du tour).
+3. En revert, le chargement des messages reste **complet** (frontière et
+   messages masqués nécessaires avant de réécrire la saisie).
 4. Actions GUI : menu contextuel sur message utilisateur → Copier /
    Revenir à ce message. Confirmation avec mention pertes potentielles.
-5. Tests : revert des derniers messages, après file edit, nouvelle session.
-6. Unitaires - fenêtre chat (`/api/chat/session/:id/revert/*`).
+5. Tests : couverture e2e sur faux serveur v2 (`tests/e2e/server.test.ts`
+   couvre stage/commit/clear) ; reste le test réel TUI sur une vraie
+   session.
 
 ## Historique
 
 - 2026-11-13 - Investigation OpenAPI 1.19.0 (endpoints, schemas, events) consignée.
-  Aucun changement Sayrhazi engagé. Le fichier `docs/automation.md.tmp` est un
-  brouillon abandonné, à supprimer.
+  Aucun changement Sayrhazi engagé.
+- 2026-12-28 - Migration v2 : voie staged retenue et implémentée,
+  endpoints revérifiés sur OpenAPI 2.7.0, voie legacy supprimée.

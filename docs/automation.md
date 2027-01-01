@@ -37,7 +37,7 @@ plan validé + scope:fullstack → Ali (section frontend de fullstack.txt)
 section frontend TERMINÉ + scope:fullstack → Bamse (section backend de fullstack.txt)
 ```
 
-Restent toujours humains : décision finale Lawibrahim/utilisateur, lancement d'une tâche importante en mode supervisé, changement de périmètre ou de critères d'acceptation, déploiement, migration ou suppression de données, correction à solutions multiples, blocage ou incohérence non déterministe.
+Restent toujours humains : décision finale Nasuya/utilisateur, lancement d'une tâche importante en mode supervisé, changement de périmètre ou de critères d'acceptation, déploiement, migration ou suppression de données, correction à solutions multiples, blocage ou incohérence non déterministe.
 
 Une première automatisation raisonnable consiste à surveiller `backend.txt` et à lancer Hadji lorsque Bamse a produit un rapport complet. Le script doit vérifier un statut explicite et un identifiant de tâche ; une simple modification de fichier ne suffit pas.
 
@@ -47,33 +47,36 @@ Ne pas confondre les deux niveaux :
 
 ```text
 WORKFLOW PRESCRIT (conceptuel, à orchestration humaine) :
-Lawibrahim → Ali → Bamse → Hadji → Hifadhui → Zawadi → Terminé
+Nasuya → Ali → Bamse → Hadji → Hifadhui → Zawadi → Terminé
 
-TRANSITIONS AUTOMATIQUES ACTUELLES (réel, watch-work.py) :
-backend.txt TERMINÉ + task_id → Hadji → vérifier review.txt
+TRANSITIONS AUTOMATIQUES ACTUELLES (réel, moteur du watcher) :
+étapes `auto: true` de workflow.yaml (review toujours ; security/visual_qa
+si requis ; rework/rework_qa vers Bamse ; rework_front vers Ali) ;
+repli historique : backend.txt TERMINÉ + task_id → Hadji
 ```
 
-Seule la transition `backend.txt → Hadji` est automatisée. Hifadhui, Zawadi et le retour vers Bamse restent déclenchés manuellement : le moteur n'empêche pas toutes les transitions invalides, ce sont les contrats documentaires (rapports, statuts, `task_id`) qui les cadrent.
+Hifadhui, Zawadi et les retours de corrections sont déclenchés par les
+étapes déclarées du workflow : le moteur n'empêche pas toutes les
+transitions invalides, ce sont les contrats documentaires (rapports,
+statuts, `task_id`) qui les cadrent.
 
 ## État persistant et reprise
 
 Les terminaux ne sont pas la mémoire du workflow : `.opencode/state/workflow-state.yaml` est la vue de coordination (`task_id`, statut, étapes `current/completed/pending/blocked`, agents en cours). Les rapports restent les preuves détaillées. Le dossier `.opencode/state/` est local : à ignorer par git (reprise mono-poste, pas de bruit).
 
-Au redémarrage (ou à tout moment), réconcilier avant de reprendre :
+Au redémarrage (ou à tout moment), réconcilier avant de reprendre : la
+réconciliation (`reconcile` dans `engine/state/state.ts`) est appliquée au
+démarrage du watcher et contrôlée par `sayrhazi tunda`.
 
-```powershell
-python engine/state.py --reconcile --project .
-```
+La réconciliation lit l'état, relit `workflow.yaml`, vérifie les rapports du `task_id` actif, ne retient que les étapes éligibles, ne relance jamais une étape terminée (sauf retour `CORRECTIONS NÉCESSAIRES` ou `qa.txt À COMPLÉTER` vers l'implémentation, ou corrections d'interface de la QA vers la conception) et signale toute incohérence au lieu de la deviner. `tunda sayrhazi` contrôle la présence et la validité de l'état sans bloquer. Le watcher lit la config et met à jour l'état minimal + le journal.
 
-La réconciliation lit l'état, relit `workflow.yaml`, vérifie les rapports du `task_id` actif, ne retient que les étapes éligibles, ne relance jamais une étape terminée (sauf retour `CORRECTIONS NÉCESSAIRES` ou `qa.txt À COMPLÉTER` vers l'implémentation, ou corrections d'interface de la QA vers la conception) et signale toute incohérence au lieu de la deviner. `tunda sayrhazi` contrôle la présence et la validité de l'état sans bloquer. Le watcher lit la config et met à jour l'état minimal + le journal (la réconciliation complète reste `engine/state.py --reconcile`).
-
-## Moteur (`runtimes/opencode/scripts/watch-work.py`, dans le noyau installé ; piloté par le dashboard)
+## Moteur (`runtimes/opencode/watcher/engine.ts`, dans le noyau installé ; piloté par le dashboard)
 
 Le watcher est devenu un moteur piloté par `.opencode/workflow.yaml` : pour chaque étape `auto: true`, il vérifie rapport stable, `task_id` + statut autorisés, condition satisfaite et sortie non existante, puis appelle l'agent du rôle (prompt, minuteur, durée, vérification du rapport produit). Verrou d'instance unique, anti-double en mémoire + sortie existante (point 7), journal `history/workflow-log.md`, mise à jour minimale de `state/workflow-state.yaml`. Sans `workflow.yaml` valide, repli sur la transition historique `backend.txt TERMINÉ → Hadji`, sans jamais planter.
 
 Les conditions se résolvent depuis `sayrhazi.yaml` (`visual_qa_required` → Zawadi, `security_audit_required_by_default` → Hifadhui ; `design_required` sans indicateur : Ali reste manuel). Sont automatiques : `review` (toujours), `security` et `visual_qa` (si requis), `rework` (retour vers Bamse sur `CORRECTIONS NÉCESSAIRES`, sauf `backend.txt` plus récent), `rework_qa` (retour vers Bamse sur `qa.txt À COMPLÉTER` : Zawadi attend une action - purge cache, relance frontal, fix env - puis recontrôle), `rework_front` (retour vers Ali sur `qa.txt CORRECTIONS NÉCESSAIRES` d'interface). Pour les tâches `fullstack`, l'étape `backend` est verrouillée tant que la section `frontend` de `fullstack.txt` n'est pas `TERMINÉ` : Bamse ne démarre pas avant qu'Ali n'ait terminé sa partie. En scope fullstack, quand les **deux** sections de `fullstack.txt` (Ali et Bamse) sont `stage_status: TERMINÉ`, le déclencheur `backend.txt TERMINÉ` est considéré satisfait : `review`, sécurité et QA s'enchaînent comme après un backend simple, et `fullstack.txt` figure dans la surveillance. Étapes inconnues ou cassées : signalées et ignorées, jamais devinées. `tunda sayrhazi` affiche les agents requis, manuels et inactifs de la configuration. Il signale aussi les permissions MCP accord?es ? un agent non pr?vu (seuls Ali et Zawadi sont attendus) et un refus global absent.
 
-Les étapes éligibles ensemble partent en parallèle (threads stdlib), bornées par `workflow.max_parallel_agents` (défaut 3, garde-fou machine). La convergence est journalisée (`Convergence : review OK, security OK (2/2)`) : un échec (timeout, erreur) n'empêche jamais les autres branches, qui écrivent chacune leur rapport ; la branche échouée sera réévaluée au prochain changement. `running_agents` reflète l'ensemble en cours. Séquentiel si une seule étape éligible, repli historique sinon.
+Les étapes éligibles ensemble partent en parallèle (branches asynchrones bornées), bornées par `workflow.max_parallel_agents` (défaut 3, garde-fou machine). La convergence est journalisée (`Convergence : review OK, security OK (2/2)`) : un échec (timeout, erreur) n'empêche jamais les autres branches, qui écrivent chacune leur rapport ; la branche échouée sera réévaluée au prochain changement. `running_agents` reflète l'ensemble en cours. Séquentiel si une seule étape éligible, repli historique sinon.
 
 ## Sessions : une par (tâche, agent), rotation sur saturation
 
@@ -87,8 +90,9 @@ indique qu'elle est saturée :
   (défaut 85 %) → nouvelle session, avant que la compaction n'intervienne.
 
 L'usage est mesuré exclusivement avec les données d'OpenCode (
-`last_assistant_message`, `message_context_tokens`, `load_model_limits`
-dans `sayrhazi-modules.py`) : `input + output + reasoning + cache.read +
+`lastAssistantMessage`, `messageContextTokens` dans
+`runtimes/opencode/shared/opencode-db.ts` ; `loadModelLimits` dans
+`engine/config/models.ts`) : `input + output + reasoning + cache.read +
 cache.write`, divisé par la fenêtre de contexte du modèle déclarée dans
 `models.yaml`. Sayrhazi ne recalcule rien, ne déduit aucune limite et ne
 prend jamais de décision sur une valeur estimée.
@@ -113,12 +117,12 @@ La mémoire d'un agent est dans ses rapports (`.opencode/resume/`, archivés dan
 
 Jusqu'à 0.12.x, le watcher réutilisait `--session` par (tâche, agent) et estimait la saturation avec `tokens_input + tokens_output + tokens_cache_write`, en **excluant `tokens_cache_read`**. Cette exclusion était fausse : la relecture de cache fait partie du contexte renvoyé à chaque appel et en représente souvent la majeure partie. La jauge tombait donc à ~0 % pendant que le panneau Context d'OpenCode affichait la valeur réelle. Le mécanisme fut supprimé en 0.13.0. La rotation s'appuie désormais exclusivement sur les métriques d'OpenCode, consommées telles quelles.
 
-## Dashboard web (servi par `sayrhazi-serveur.py`)
+## Dashboard web (servi par le serveur TypeScript du noyau)
 
 Le dashboard observe, il ne pilote rien. Pour chaque agent il liste **toutes** ses sessions sur le projet et distingue les deux origines :
 
 * **Auto** - le titre porte le préfixe `Sayrhazi <task_id> <agent> `, donc la session a été ouverte par le watcher ;
-* **Manu** - titre libre, session ouverte à la main depuis un terminal (Lawibrahim, Bamse désactivé, Ali, tout appel direct).
+* **Manu** - titre libre, session ouverte à la main depuis un terminal (Nasuya, Bamse désactivé, Ali, tout appel direct).
 
 Un agent manuel consomme autant de contexte qu'un appel automatique, il est donc affiché au même titre. Le filtre reste strict sur le projet et l'agent : jamais la session d'un autre agent ou d'un autre projet ; à défaut, `n/d`.
 
@@ -146,7 +150,7 @@ La compaction d'OpenCode n'a pas de cas particulier : elle est marquée par un p
 
 Aucun pourcentage cumulatif n'est affiché : additionner des fenêtres de sessions différentes n'a pas de sens.
 
-OpenCode ne stocke nulle part la fenêtre de contexte d'un modèle (ni en base, ni dans sa configuration). Sayrhazi la lit dans `core/runtime/models.yaml`, installé dans `.opencode/models.yaml` et surchargeable par projet. Modèle absent du registre → `n/d` : mieux vaut une métrique absente qu'un pourcentage silencieusement faux ; tokens et coût restent affichés. Au démarrage de `sayrhazi server`, le registre est réécrit depuis `GET /config/providers?directory=<projet>` (le paramètre `directory` est requis par le routage workspace d'OpenCode) : l'en-tête explicatif est préservé, les modèles retirés du catalogue sont supprimés et les modèles `opencode` gratuits sont placés en tête, dans l'ordre affiché par la TUI. `tunda sayrhazi` contrôle la présence du registre et du serveur dans le noyau installé, et nomme la commande d'installation adaptée à la plateforme.
+OpenCode ne stocke nulle part la fenêtre de contexte d'un modèle (ni en base, ni dans sa configuration). Sayrhazi la lit dans `core/runtime/models.yaml`, installé dans `.opencode/models.yaml` et surchargeable par projet. Modèle absent du registre → `n/d` : mieux vaut une métrique absente qu'un pourcentage silencieusement faux ; tokens et coût restent affichés. Au démarrage de `sayrhazi server`, le registre est réécrit depuis le catalogue des fournisseurs OpenCode v2 (liste des providers avec leur répertoire explicite) : l'en-tête explicatif est préservé, les modèles retirés du catalogue sont supprimés et les modèles `opencode` gratuits sont placés en tête, dans l'ordre affiché par la TUI. `tunda sayrhazi` contrôle la présence du registre et du serveur dans le noyau installé, et nomme la commande d'installation adaptée à la plateforme.
 
 ### Panneau de détail
 
@@ -172,43 +176,43 @@ Un Ctrl+C au repos écrit un marqueur d'arrêt propre (`.opencode/state/clean_st
 
 La console colore les mots importants (agents, `task_id`, pourcentages, `ERREUR`/`ATTENTION`) et affiche le modèle de chaque agent appelé (`[big-pickle]`, lu dans le frontmatter de `.opencode/agent/*.md`) ; le journal fichier reste en texte brut, avec le nom complet du modèle. Pour la lisibilité, chaque vague de déclenchements est encadrée (`########## vague : … ##########`) et la sortie de chaque agent est encadrée (`============ AGENT · … ============` … `============ FIN · … ============`).
 
-## Dashboard web (servi par `sayrhazi-serveur.py`)
+## Dashboard web (servi par le serveur TypeScript du noyau)
 
 Le dashboard web présente une interface HTML autonome sur `http://localhost:8363` (`sayrhazi server`) : état du workflow en direct, rapports d'agents détaillés (avec surlignage et diffs), sidebar listant les discussions, création de discussions pour un agent via l'API native d'OpenCode (`session_id` réel), suppression et renommage automatiques, streaming token par token du dernier tour, indicateur « L'agent est en cours… », copie du message utilisateur, pied de bulle agent (modèle et durée de tour, comme la TUI).
 
-Le serveur unifié `sayrhazi-serveur.py` (dans le noyau installé, lancé par `sayrhazi server`) assure les deux rôles dans un seul processus : servir le dashboard web et lancer/arrêter le watcher (`watch-work.py`). Le watcher est aussi accessible depuis la barre de navigation (`?start`/`?stop`). Les assets front (`static/`, dans le noyau) sont servis avec `Cache-Control: no-store`.
+Le serveur unifié TypeScript (dans le noyau installé, lancé par `sayrhazi server` via `runtimes/opencode/server/main.ts`) assure les deux rôles dans un seul processus : servir le dashboard web et lancer/arrêter le watcher. Le watcher est aussi accessible depuis la barre de navigation (`?start`/`?stop`). Les assets front (`static/`, dans le noyau) sont servis avec `Cache-Control: no-store`.
 
 Le modèle d'une discussion appartient à la session OpenCode : le serveur ne le réécrit jamais au démarrage. La GUI Sayrhazi affiche et transmet le modèle résolu comme la TUI - modèle du dernier message utilisateur, puis modèle de la session, puis fiche de l'agent pour une discussion neuve ; un changement dans le box est mémorisé par discussion et enregistré dans la session via l'API officielle `POST /api/session/{id}/model`. Un choix explicite dans le box est prioritaire au moment de l'envoi : il n'est pas remplacé par une relance de la résolution, et le changement de modèle de session est attendu avant le prompt pour que la session et le message portent le même modèle. Règle : la modification la plus récente gagne - une fiche éditée après la dernière activité de la discussion s'applique (affichage et envoi) tant qu'aucun choix explicite n'a été fait, sinon la discussion prime ; un `.md` modifié est donc pris en compte au prochain message sans passer par `/models` dans la TUI, et un choix fait dans la TUI se voit ensuite dans la GUI. La fiche `.opencode/agent/*.md` reste un défaut de création : au démarrage, le serveur avertit seulement si elle cite un modèle absent du catalogue OpenCode. Les deux lignes de démarrage (`OpenCode Server` et `Sayrhazi serveur`) affichent la durée écoulée en `ms`, `s` ou `min s`.
 
-Les discussions sont ouvertes en bas (dernier message visible). Supprimer une discussion efface aussi les sessions enfants d'OpenCode - la suppression passe par l'endpoint natif `DELETE /session/:id`. Le renommage automatique du titre utilise l'agent natif `title` d'OpenCode, déclenché par le premier message utilisateur.
+Les discussions sont ouvertes en bas (dernier message visible). Supprimer une discussion efface aussi les sessions enfants d'OpenCode - la suppression passe par l'endpoint natif `DELETE /api/session/{id}` (session puis chacune de ses filles). Le renommage automatique du titre utilise l'agent natif `title` d'OpenCode, déclenché par le premier message utilisateur.
 
-Pour un outil `Task`, le bloc affiche le sous-agent en direct (outil en cours, position X/N, nombre d'outils, durée) : le compte est relu dans l'historique de la session enfant et complété par un flux SSE dédié. Un clic ouvre sa transcription, avec navigation ←/→ entre sous-agents, retour à la discussion parente et saisie masquée pour ne pas écrire dans une session de sub-agent. La liste native des enfants reste disponible via `GET /session/{id}/children`.
+Pour un outil `Task`, le bloc affiche le sous-agent en direct (outil en cours, position X/N, nombre d'outils, durée) : le compte est relu dans l'historique de la session enfant et complété par un flux SSE dédié. Un clic ouvre sa transcription, avec navigation ←/→ entre sous-agents, retour à la discussion parente et saisie masquée pour ne pas écrire dans une session de sub-agent. La liste native des enfants reste disponible via `GET /api/session?parentID={id}`.
 
 ## Services séparés
 
-Les agents produisent des rapports ; les serveurs (`yarn dev` × 2) sont des processus persistants du projet, gérés par `runtimes/opencode/scripts/services.py` (installé dans `.opencode/`, jamais mélangé au moteur) : `start` (refusé si port occupé), `stop` (arbre complet), `status`, `logs`, `restart` explicite uniquement. Santé vérifiée par HTTP, logs vers `history/services-<nom>.log`, PID dans `state/`. Redémarrage jamais automatique : un arrêt peut être volontaire. Les agents utilisent `runtime.local_url` tel quel et ne (re)démarrent ni ne tuent jamais un serveur : un serveur absent est une limite signalée, pas une action.
+Les agents produisent des rapports ; les serveurs (`yarn dev` × 2) sont des processus persistants du projet, gérés par le module services du noyau (jamais mélangé au moteur) : `start` (refusé si port occupé), `stop` (arbre complet), `status`, `logs`, `restart` explicite uniquement. Santé vérifiée par HTTP, logs vers `history/services-<nom>.log`, PID dans `state/`. Redémarrage jamais automatique : un arrêt peut être volontaire. Les agents utilisent `runtime.local_url` tel quel et ne (re)démarrent ni ne tuent jamais un serveur : un serveur absent est une limite signalée, pas une action.
 
 Modes utiles : `--check` (valide la config sans surveiller), `--once` (une seule vérification, exit `0` si déclenché), `--timeout SEC`.
 
-## Rework : triage Lawibrahim, routage par decision et garde de boucle
+## Rework : triage Nasuya, routage par decision et garde de boucle
 
-Un livrable en appelle son controleur ; une anomalie passe par une seule porte : Lawibrahim.
+Un livrable en appelle son controleur ; une anomalie passe par une seule porte : Nasuya.
 
 - Chaque etape de rework (`rework`, `rework_qa`, `rework_front`) est d'abord un **triage** : sans decision de reprise fraiche, le watcher lance l'**architecte**, jamais un correcteur.
-- Lawibrahim lit le rapport, puis consigne dans l'en-tete de `plan.txt` :
+- Nasuya lit le rapport, puis consigne dans l'en-tete de `plan.txt` :
   `next_agents: [build-front]` (ou `build-back`, ou les deux) et
   `controls_to_replay: [visual_qa]`. Le plan doit etre plus recent que le verdict pour etre pris en compte.
 - `next_agents: []` avec `controls_to_replay` non vide : **rejeu seul**, aucun correcteur n'est lance.
 - Le watcher route alors l'etape vers l'agent designe (la decision prime sur l'agent par defaut de `workflow.yaml`) ;
   plusieurs agents decides donnent un lancement chacun.
-  `next_agents` d'un rapport de controle (Hadji, Hifadhui, Zawadi) n'est qu'une **suggestion** lue par Lawibrahim.
+  `next_agents` d'un rapport de controle (Hadji, Hifadhui, Zawadi) n'est qu'une **suggestion** lue par Nasuya.
 - `next_agents` ne contient que des rôles stables (`architect`, `build-front`, `build-back`, `reviewer`, `security`, `qa`) ; le contrôle précis va dans `controls_to_replay` (`review`, `security`, `visual_qa`, `integrated`). L'en-tête `Next agent` affiche `qa (integrated)` ou `qa (visual_qa)` : le rôle réellement lancé reste `qa`.
 - Rejeu : un controle liste dans `controls_to_replay` dont l'ancien verdict est plus ancien que le plan est rejoue une fois
   (ancien verdict ignore), apres que la correction decidee ait ete livree. Un nouveau verdict posterieur au plan
   relance le triage au lieu de rejouer, et rien ne se rejoue plus une fois le controle reexecute.
-- Apres execution, Lawibrahim retire `next_agents` : une decision non retiree pourrait relancer un correcteur sur une edition ulterieure du plan.
-- `qa.txt À COMPLÉTER` : Lawibrahim decide si le controle peut etre termine ou si l'etape reste bloquee.
-- Un `VALIDÉ AVEC RÉSERVES` n'est accepte a la cloture que si Lawibrahim l'accepte explicitement, reserves consignees (proprietaire, priorite, suite).
+- Apres execution, Nasuya retire `next_agents` : une decision non retiree pourrait relancer un correcteur sur une edition ulterieure du plan.
+- `qa.txt À COMPLÉTER` : Nasuya decide si le controle peut etre termine ou si l'etape reste bloquee.
+- Un `VALIDÉ AVEC RÉSERVES` n'est accepte a la cloture que si Nasuya l'accepte explicitement, reserves consignees (proprietaire, priorite, suite).
 
 **Ordre apres la livraison frontend** : `frontend_qa` du plan (`avant_backend`, `apres_integration` ou `non_requise`) decide. Si `avant_backend`, Zawadi controle l'interface et Bamse ne demarre qu'apres un verdict QA accepte (`VALIDÉ` ou `VALIDÉ AVEC RÉSERVES`) ; en fullstack, la section frontend `TERMINÉ` vaut `frontend.txt TERMINÉ`. Une QA reportee n'est jamais comptee comme reussie.
 
@@ -218,7 +222,7 @@ Un livrable en appelle son controleur ; une anomalie passe par une seule porte :
 
 Garde de boucle : au plus 3 vacations par etape et tache sans changement de sources (`frontend/`, `backend/`, hors outillage et artefacts). Les compteurs et empreintes de sources vivent dans `.opencode/state/rework-counters.json` et survivent a un redemarrage du watcher. Apres 3 vacations stériles, le watcher escalade une fois (`État : ... escalade humaine, pas de relance auto`) et s'arrete pour cette etape/tache ; un changement de source reinitialise le compteur.
 
-Le routage de reference `engine/rework.py` (`rework_role`) sert a l'invalidation de verdicts (`invalidate_controls`) ; le routage effectif est celui ci-dessus. Les perimetres de fichiers par controle restent definis dans `CONTROL_SCOPES`.
+Le routage de reference dans `engine/reports/report.ts` sert a l'invalidation de verdicts ; le routage effectif est celui ci-dessus. Les perimetres de fichiers par controle restent definis dans `CONTROL_SCOPES`.
 
 ## Hiérarchie des conditions et rapports périmés
 
@@ -228,9 +232,9 @@ Le routage de reference `engine/rework.py` (`rework_role`) sert a l'invalidation
 
 ## Instructions des agents et scopes
 
-Les fiches agents (`core/agents/*/instructions.md`, régénérées dans `runtimes/opencode/agents/*.md` par `engine/renderer.py`) ont été adaptées aux trois scopes :
+Les fiches agents (`core/agents/*/instructions.md`, régénérées dans `runtimes/opencode/agents/*.md` par `engine/agents/renderer.ts`) ont été adaptées aux trois scopes :
 
-* **Lawibrahim (architect)** : déclare `scope` (`frontend`/`backend`/`fullstack`), `agents_required` cohérent, `controls_required` et `controls` (états `OK`/`KO`/`Non requis`/`En attente`) dans `plan.txt`.
+* **Nasuya (architect)** : déclare `scope` (`frontend`/`backend`/`fullstack`), `agents_required` cohérent, `controls_required` et `controls` (états `OK`/`KO`/`Non requis`/`En attente`) dans `plan.txt`.
 * **Ali (build-front)** : scope `frontend` → écrit `frontend.txt` ; scope `fullstack` → met à jour uniquement la section frontend de `fullstack.txt`, jamais celle de Bamse. Rapport `agent: build-front` (identité canonique ; alias de lecture `frontend`/`designer` pour les anciens rapports ; nom d'affichage lu dans `agents.builder-front`). Statut d'avancement `EN COURS`/`TERMINÉ`/`BLOQUÉ` + auto-évaluation `verdict: PROPOSÉ`/`CONFORME` ; le verdict QA reste à Zawadi.
 * **Bamse (build-back)** : scope `backend` → écrit `backend.txt` ; scope `fullstack` → démarre uniquement si la section frontend d'Ali est `TERMINÉ`, met à jour uniquement sa section backend. Rapport `agent: build-back` (identité canonique ; alias de lecture `backend`/`builder` pour les anciens rapports ; nom d'affichage lu dans `agents.builder-back`).
 * **Hadji (reviewer)** : rend le verdict qualité final (`VALIDÉ` / `VALIDÉ AVEC RÉSERVES` / `CORRECTIONS NÉCESSAIRES`). En `fullstack`, examine `fullstack.txt` après que les deux sections sont `TERMINÉ`.
@@ -239,7 +243,7 @@ Les fiches agents (`core/agents/*/instructions.md`, régénérées dans `runtime
 
 ## Archivage fullstack
 
-Une tâche `fullstack` est archivée par Lawibrahim uniquement après OK global :
+Une tâche `fullstack` est archivée par Nasuya uniquement après OK global :
 - les etapes frontend et backend sont terminees ;
 - tous les controles requis declares sont OK ;
 - le verdict final de Hadji est OK.
@@ -249,7 +253,7 @@ L'archivage est idempotent : le `task_id` sert de cle d'unicité, aucune entree 
 meme si le watcher redemarre. La reinitialisation de l'artefact courant `fullstack.txt` n'intervient
 qu'apres verification que l'archive est complete et enregistrée.
 
-Outil : `engine/archive.py` (`archive_fullstack`, `is_archived`, `validate_archive_conditions`).
+Outil : `engine/archive/archive.ts` (`archiveFullstack`, `isArchived`, `validateArchiveConditions`).
 `tunda`/`checker` signalent les violations sans bloquer.
 
 ## Limites connues

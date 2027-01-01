@@ -1,4 +1,4 @@
-﻿# Architecture de Sayrhazi
+# Architecture de Sayrhazi
 
 ## Rôle du système
 
@@ -43,14 +43,14 @@ noyau Sayrhazi installé : `sayrhazi server` le lance avec le projet cible.
 
 ## Interfaces du projet
 
-* **Dashboard web** (servi par `sayrhazi-serveur.py` sur le port **8363**) - état du workflow, rapports d'agents détaillés, conversations avec les agents via l'API native d'OpenCode (création/suppression/renommage automatiques du titre, streaming token par token, indicateurs d'exécution, copie du message utilisateur).
-* **Watcher** (`watch-work.py`) - pilote le parcours déclaratif décrit par `workflow.yaml` (déclenchements automatiques selon les rapports produits).
+* **Dashboard web** (serveur TypeScript du noyau, port **8363**) - état du workflow, rapports d'agents détaillés, conversations avec les agents via l'API native d'OpenCode v2 (création/suppression/renommage automatiques du titre, streaming token par token, indicateurs d'exécution, copie du message utilisateur).
+* **Watcher** (`runtimes/opencode/watcher/engine.ts`) - pilote le parcours déclaratif décrit par `workflow.yaml` (déclenchements automatiques selon les rapports produits).
 
 Les rapports des agents, l'historique et la configuration restent dans le projet : le noyau ne lit ni n'écrit ailleurs.
 
 ## Rôles
 
-Lawibrahim clarifie le besoin et consigne les décisions validées. Ali possède le frontend : il maquette l'UI quand la tâche est visuelle et l'implémente, en création comme en modification. Bamse possède le backend : il implémente et vérifie le serveur, l'API, les données et les migrations. Hadji contrôle la qualité générale, sans remplacer l'audit sécurité. Hifadhui examine les risques de sécurité. Zawadi vérifie le comportement réel et l'expérience visuelle lorsqu'un navigateur ou des captures sont disponibles, et seule émet le verdict QA.
+Nasuya clarifie le besoin et consigne les décisions validées. Ali possède le frontend : il maquette l'UI quand la tâche est visuelle et l'implémente, en création comme en modification. Bamse possède le backend : il implémente et vérifie le serveur, l'API, les données et les migrations. Hadji contrôle la qualité générale, sans remplacer l'audit sécurité. Hifadhui examine les risques de sécurité. Zawadi vérifie le comportement réel et l'expérience visuelle lorsqu'un navigateur ou des captures sont disponibles, et seule émet le verdict QA.
 
 Les rôles sont séparés pour éviter l'auto-validation. Les agents de review, sécurité et QA analysent et rapportent ; ils ne modifient pas le code source.
 

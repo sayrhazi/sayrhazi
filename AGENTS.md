@@ -18,9 +18,9 @@ Toute modification du contrat de configuration, des statuts, des rapports ou des
 
 Avant un commit :
 
-1. exécuter `python tests/test_core.py`, `python tests/test_integration.py` et `python tests/test_cli.py` ;
+1. exécuter `yarn install --frozen-lockfile`, `yarn test` (compilation `tsc` + `node --test`), et la simulation frontale `node tests/chat_frontend_sim.cjs runtimes/opencode/scripts/static/sayrhazi-server.js` ;
 
-2. exécuter `python engine/checker.py` sur une instance de test complète ;
+2. exécuter `node dist/cli/main.js check <instance>` sur une instance de test complète migrée, plus `node dist/engine/agents/renderer.js --check` et `node dist/engine/version/bump-version.js --check` ;
 3. vérifier la syntaxe JSON avec un parseur JSON ;
 4. vérifier les scripts shell avec `bash -n` ;
 5. contrôler que les scripts d'installation ne suppriment jamais les rapports ni l'historique d'un projet ;
@@ -45,7 +45,7 @@ En cas de doute sur la conservation des modifications, privilégier l'arrêt de 
 
 ## Versionnement
 
-1. Lis le fichier `engine/bump_version.py` à chaque fois qu'une nouvelle version sera écrite dans le fichier `CHANGELOG.md` pour mettre à jours tous les fichiers concernés pour afficher la version.
-2. Dans `CHANGELOG.md`, séparez le numéro de version de la date par un trait d'union simple `-` (pas de trait cadratin `-`) : `## X.Y.Z - AAAA-MM-JJ`. `engine/bump_version.py` ne lit que la première section `## X.Y.Z` ; après l'avoir ajoutée, lancez `python engine/bump_version.py` pour aligner `VERSION`, `pyproject.toml`, `package.json`, `package-lock.json`, le template `sayrhazi.yaml` et la bannière `README.md`. Pendant le développement, les modifications s'accumulent sous `## Unreleased` en tête du changelog sans incrémenter la version : `engine/bump_version.py` ignore cette section et aligne sur la dernière `## X.Y.Z`. Au moment de publier seulement, renommer `## Unreleased` en `## X.Y.Z - AAAA-MM-JJ`, puis lancer `python engine/bump_version.py`.
+1. Lis le fichier `engine/version/bump-version.ts` à chaque fois qu'une nouvelle version sera écrite dans le fichier `CHANGELOG.md` pour mettre à jours tous les fichiers concernés pour afficher la version.
+2. Dans `CHANGELOG.md`, séparez le numéro de version de la date par un trait d'union simple `-` (pas de trait cadratin `-`) : `## X.Y.Z - AAAA-MM-JJ`. `engine/version/bump-version.ts` ne lit que la première section `## X.Y.Z` ; après l'avoir ajoutée, lancez `yarn build && node dist/engine/version/bump-version.js` pour aligner `VERSION`, `package.json`, le template `sayrhazi.yaml` et la bannière `README.md` (`yarn.lock` ne contient pas le paquet racine : rien à y aligner). Pendant le développement, les modifications s'accumulent sous `## Unreleased` en tête du changelog sans incrémenter la version : le script ignore cette section et aligne sur la dernière `## X.Y.Z`. Au moment de publier seulement, renommer `## Unreleased` en `## X.Y.Z - AAAA-MM-JJ`, puis relancer le script.
 3. La source de vérité pour la version est la première section `## X.Y.Z` de `CHANGELOG.md` à la racine du noyau Sayrhazi. Les versions vivent uniquement dans `VERSION`, `CHANGELOG.md`, les tags Git (`v0.1.0`) et les releases GitHub (jamais dans le message de commit).
 4. Les commits suivent les Conventional Commits : `type(portée): objet` en minuscules, sans version dans le message. Types : `feat`, `fix`, `docs`, `test`, `refactor`, `chore`. Portées : `core`, `engine`, `cli`, `runtimes`, `docs`, `tests`, `watcher`, `ci`. Exemple : `feat(watcher): moteur générique piloté par workflow.yaml`. Les versions vivent uniquement dans `VERSION`, `CHANGELOG.md`, les tags Git (`v0.1.0`) et les releases GitHub.

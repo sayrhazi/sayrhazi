@@ -1,4 +1,4 @@
-﻿/*
+/*
  * sayrhazi-serveur - interface du dashboard Sayrhazi
  * Lit l'API /api/data et /report/:agent depuis le serveur unifié.
  * Une seule page : sidebar à gauche, contenu principal à droite.
@@ -201,7 +201,7 @@ const AGENT_REPLY_STABLE_MS = 6000;
 
 // Noms d'affichage des agents (au lieu des noms de fichiers)
 const AGENT_DISPLAY_NAME = {
-  architect: "Lawibrahim",
+  architect: "Nasuya",
   "build-front": "Ali",
   "build-back": "Bamse",
   reviewer: "Hadji",
@@ -1143,9 +1143,28 @@ function clearPendingRequests(sessionId) {
 
 // Fin de tour (idle, abort, erreur définitive) : même état que la TUI OpenCode.
 // `error` non nul s'affiche dans le bandeau rouge, sauf interruption volontaire.
+// Fin de tour (idle, erreur, interruption) : aucun outil ne tourne plus
+// dans cette session ; solder tous les items encore en cours pour ne
+// jamais laisser un spinner éternel (tour coupé en plein appel d'outil).
+function settleToolItems(sessionId) {
+  if (sessionId && currentSessionId && sessionId !== currentSessionId) return;
+  Object.keys(remoteMessages || {}).forEach((mid) => {
+    const msg = remoteMessages[mid];
+    if (!msg) return;
+    (msg.items || []).forEach((it) => {
+      if (!it || it.kind !== "tool") return;
+      const state = String(it.state || "").toLowerCase();
+      if (state !== "pending" && state !== "running") return;
+      it.state = "completed";
+      if (typeof renderStreamItemInPlace === "function") renderStreamItemInPlace(msg, it);
+    });
+  });
+}
+
 function finishSessionTurn(sessionId, error) {
   markSessionIdle(sessionId);
   settleQuestionItems(sessionId);
+  settleToolItems(sessionId);
   clearPendingRequests(sessionId);
   if (!sessionId || sessionId !== currentSessionId) return;
   stopAgentReplyWatch();
@@ -1511,26 +1530,62 @@ function disconnectSessionStream() {
 // Réconciliation finale après session.idle : récupère les messages en
 // silence et pose le pied natif (durée de tour) sur les blocs existants,
 // sans reconstruire la conversation ni afficher de chargement.
-async function finalizeLiveConversation(sessionId) {
+async function finalizeLiveConversation(sessionId, interrupted) {
+  // Le pied natif dépend de l'état stocké (completed/series_end) qui peut
+  // lagger derrière l'événement de fin de tour : réessayer brièvement tant
+  // qu'aucun pied de fin de série n'a pu être posé.
+  let posed = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await finalizeLiveConversationOnce(sessionId)) { posed = true; break; }
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+  }
+  // Tour interrompu : le pied « Interrompu » se pose en dernier, une fois
+  // les blocs resynchronisés (un rebuild ne doit pas l'effacer).
+  if (interrupted) injectInterruptionFooter(sessionId);
+  return posed;
+}
+
+async function finalizeLiveConversationOnce(sessionId) {
   try {
     // Seul le dernier tour est nécessaire pour reposer les pieds de message.
     const response = await fetch(chatMessagesUrl(sessionId, null, 1));
     if (!response.ok) throw new Error("HTTP " + response.status);
     const data = await response.json();
     const messages = (data.messages || []).slice();
+    let foundSeriesEnd = false;
     messages.forEach(m => { if (m && m.message_id) remoteMessages[m.message_id] = m; });
     messages.forEach(m => {
-      if (!m || m.role !== "agent" || !m.series_end) return;
+      if (!m || m.role !== "agent") return;
       const block = document.querySelector('[data-message-id="' + cssEscape(m.message_id) + '"]');
       if (!block) return;
+      // Resynchroniser le bloc sur les items stockés : tout outil resté
+      // « en cours » côté flux live (terminal manqué) reprend son état réel.
+      if (m.items && m.items.length) {
+        const div = document.createElement("div");
+        div.className = "chat-message agent";
+        div.dataset.messageId = m.message_id;
+        div.innerHTML =
+          '<div class="chat-row chat-row--agent' + (m.series_end ? ' chat-row--series-end' : '') + '">' +
+            agentAvatarHtml(selectedChatAgent) +
+            '<div class="chat-col chat-col--agent">' +
+              renderAgentBlock(m.role || "agent", m.items, m.model || "", m.duration || "", m.series_end, m.model_provider || "", m.tok_s || "") +
+            '</div>' +
+          '</div>';
+        wireAgentBlock(div);
+        block.replaceWith(div);
+        if (m.series_end) foundSeriesEnd = true;
+        return;
+      }
+      if (!m.series_end) return;
       const agentLabel = (selectedChatAgent ? getAgentDisplayName(selectedChatAgent) : "Agent");
       const model = m.model || "";
-      const modelProvider = m.model_provider || "";
       const duration = m.duration || "";
-      if (!model && !duration) return;
+      const tokS = m.tok_s || "";
+      if (!model && !duration && !tokS) return;
       var bits = [];
-      if (model) bits.push(esc(model));
+      if (model) bits.push(esc(formatModelLabel(model)));
       if (duration) bits.push(esc(duration));
+      if (tokS) bits.push(esc(tokS));
       if (!bits.length) return;
       const foot = '<div class="agent-block-foot">▣ ' + esc(agentLabel) + ' · ' + bits.join(' · ') + '</div>';
       const existing = block.querySelector('.agent-block-foot');
@@ -1541,9 +1596,10 @@ async function finalizeLiveConversation(sessionId) {
         wrapper.innerHTML = foot;
         block.appendChild(wrapper.firstElementChild);
       }
+      foundSeriesEnd = true;
     });
     scrollChatToBottom();
-    return true;
+    return foundSeriesEnd;
   } catch (err) {
     console.error("Finalisation en direct impossible:", err);
     return false;
@@ -1735,6 +1791,30 @@ function handleSessionStreamEvent(ev) {
     return;
   }
 
+  if (ev.kind === "form_created") {
+    if (ev.sessionID && currentSessionId && ev.sessionID !== currentSessionId) return;
+    if (ev.formID) {
+      openQuestionBanner({
+        id: ev.formID,
+        sessionID: ev.sessionID || currentSessionId,
+        questions: ev.questions || [],
+      });
+    }
+    return;
+  }
+
+  if (ev.kind === "form_replied" || ev.kind === "form_cancelled") {
+    var frid = String(ev.formID || "");
+    if (frid && pendingQuestion && pendingQuestion.requestID === frid) {
+      resolvedQuestionIds.add(frid);
+      pendingQuestion = null;
+      renderQuestionBanner();
+      if (currentSessionId) settleQuestionItems(currentSessionId);
+      if (ev.kind === "form_cancelled" && currentSessionId) finishSessionTurn(currentSessionId);
+    }
+    return;
+  }
+
   if (ev.kind === "message") {
     // Tour interne OpenCode (agent "compaction") ou replay post-compaction :
     // les deux passent par le même superviseur sans produire de bulle visible.
@@ -1791,13 +1871,17 @@ function handleSessionStreamEvent(ev) {
 
   if (ev.kind === "idle" || ev.kind === "done") {
     // Fin de tour : même nettoyage que la TUI (indicateur, stop, demandes).
+    if (ev.interrupted && currentSessionId) {
+      try { sessionStorage.setItem("sayrhazi.abortedAt." + currentSessionId, String(Date.now())); } catch (e) { /* ignore */ }
+    }
     finishSessionTurn(currentSessionId);
     if (currentSessionId) {
       // Rafraîchir l'indicateur d'usage après la fin de la réponse.
       refreshUsageRing(currentSessionId);
       // Pas de rechargement global : juste la pose du pied natif
-      // (durée de tour) sur les blocs déjà rendus.
-      finalizeLiveConversation(currentSessionId);
+      // (durée de tour) sur les blocs déjà rendus ; un tour interrompu
+      // affiche « Interrompu » dès la fin, sans attendre un rechargement.
+      finalizeLiveConversation(currentSessionId, !!ev.interrupted);
       // Sécurité : s'assurer que toutes les bulles user live portent leur id serveur.
       syncLiveUserMessageIds(currentSessionId);
     }
@@ -3101,7 +3185,7 @@ function normalizePermissionRequest(req) {
       permission: String(req.action),
       patterns: Array.isArray(req.resources) ? req.resources : [],
       metadata: req.metadata || {},
-      always: Array.isArray(req.save) ? req.save : [],
+      always: Array.isArray(req.save) ? req.save : (Array.isArray(req.resources) ? req.resources : []),
       tool: src.type === "tool" ? { messageID: src.messageID, callID: src.callID } : undefined,
     };
   }
@@ -3369,7 +3453,7 @@ function prependMessages(messages) {
     appendChatMessage(m.role, m.text, m.time, m.metrics_only, m.is_reasoning,
       m.message_id, m.is_tool, m.tool, m.file, m.old_content, m.new_content,
       m.diff_content, m.tool_content, m.duration, m.reasoning, m.tools, m.items,
-      m.model, m.series_end, m.model_provider);
+      m.model, m.series_end, m.model_provider, m.tok_s);
   });
   var added = Array.prototype.slice.call(conv.children).slice(before);
   added.forEach(function (node) {
@@ -3537,7 +3621,7 @@ async function loadSessionMessages(sessionId, sessionTitle) {
       // remplace en place sans recharger toute la discussion.
       remoteMessages = {};
       toRender.forEach(m => { if (m && m.message_id) remoteMessages[m.message_id] = m; });
-      toRender.forEach(m => appendChatMessage(m.role, m.text, m.time, m.metrics_only, m.is_reasoning, m.message_id, m.is_tool, m.tool, m.file, m.old_content, m.new_content, m.diff_content, m.tool_content, m.duration, m.reasoning, m.tools, m.items, m.model, m.series_end, m.model_provider));
+      toRender.forEach(m => appendChatMessage(m.role, m.text, m.time, m.metrics_only, m.is_reasoning, m.message_id, m.is_tool, m.tool, m.file, m.old_content, m.new_content, m.diff_content, m.tool_content, m.duration, m.reasoning, m.tools, m.items, m.model, m.series_end, m.model_provider, m.tok_s));
       // Redérouler les erreurs intermediaires (RetryPart) n'est pas utile
       // après rechargement ; seule l'erreur finale du tour (info.error) ré-affiche
       // le bandeau rouge.
@@ -3775,7 +3859,7 @@ function injectInterruptionFooter(sessionId) {
   var modelLabel = "";
   var cm = composerModel();
   if (cm) {
-    modelLabel = cm.name + (cm.providerName ? " · " + cm.providerName : "");
+    modelLabel = cm.name || formatModelLabel(cm.providerID + "/" + cm.modelID);
   }
   var conv = document.getElementById("chat-conversation");
   if (!conv) return;
@@ -3785,7 +3869,9 @@ function injectInterruptionFooter(sessionId) {
   if (last) {
     var foot = last.querySelector(".agent-block-foot");
     if (foot) {
-      foot.textContent = text;
+      // Pied existant (modèle · durée · tok/s) : ajouter « · Interrompu » en fin.
+      var current = String(foot.textContent || "");
+      if (current.indexOf("Interrompu") < 0) foot.textContent = current + " · Interrompu";
     } else {
       var wrapper = document.createElement("div");
       wrapper.className = "agent-block-foot";
@@ -5114,8 +5200,19 @@ function wireAgentBlock(div) {
   applySyntaxHighlight(div);
 }
 
+// Libellé modèle du pied de bulle : « opencode/big-pickle » -> « Big Pickle »
+// (fournisseur retiré, segments separes par - ou _ capitalises).
+function formatModelLabel(modelKey) {
+  var s = String(modelKey || "");
+  var slash = s.lastIndexOf("/");
+  if (slash >= 0) s = s.slice(slash + 1);
+  return s.split(/[-_]+/).filter(Boolean).map(function (w) {
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  }).join(" ");
+}
+
 // Rend un bloc agent complet : elements ordonnes (reasoning / outils / texte).
-function renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider) {
+function renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider, tokS) {
   var html = "";
   var list = items && items.length ? items : [];
   if (!list.length) return html;
@@ -5129,8 +5226,9 @@ function renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider
   var foot = [];
   if (seriesEnd) {
     var agentLabel = (selectedChatAgent ? getAgentDisplayName(selectedChatAgent) : "Agent");
-    if (model) foot.push(esc(model));
+    if (model) foot.push(esc(formatModelLabel(model)));
     if (duration) foot.push(esc(duration));
+    if (tokS) foot.push(esc(tokS));
     if (foot.length) {
       html += '<div class="agent-block-foot">▣ ' + esc(agentLabel) + ' · ' + foot.join(' · ') + '</div>';
     }
@@ -5172,7 +5270,7 @@ function renderAgentItemHtml(item, role) {
     // n'a pas de chevron ; un raisonnement long est replié par défaut avec un
     // indicateur d'activité, et reste dépliable.
     var agentName = (selectedChatAgent ? getAgentDisplayName(selectedChatAgent) : "Agent");
-    var enCours = !item.duration;
+    var enCours = !item.duration && !item.done;
     var texte = String(item.text || "");
     var foldable = texte.length >= REASONING_FOLD_MIN_CHARS;
     return '<div class="agent-item agent-item--reasoning' + familyClass + '"' + partId + familyAttr + '>' +
@@ -5588,7 +5686,7 @@ function initTraceFilters() {
   });
 }
 
-function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId, isTool, tool, file, oldContent, newContent, diffContent, toolContent, duration, reasoning, tools, items, model, seriesEnd, modelProvider) {
+function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId, isTool, tool, file, oldContent, newContent, diffContent, toolContent, duration, reasoning, tools, items, model, seriesEnd, modelProvider, tokS) {
   const container = document.getElementById("chat-conversation");
   if (!container) return;
 
@@ -5610,7 +5708,7 @@ function appendChatMessage(role, text, time, metricsOnly, isReasoning, messageId
       '<div class="chat-row chat-row--agent' + (seriesEnd ? ' chat-row--series-end' : '') + '">' +
         agentAvatarHtml(selectedChatAgent) +
         '<div class="chat-col chat-col--agent">' +
-          renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider) +
+          renderAgentBlock(role, items, model, duration, seriesEnd, modelProvider, tokS) +
         '</div>' +
       '</div>';
     container.appendChild(div);
@@ -6474,7 +6572,7 @@ function rememberRecent(sel) {
 }
 
 function prettyVariant(v) {
-  v = String(v || "");
+  v = v && typeof v === "object" ? String(v.id || "") : String(v || "");
   return v ? v.charAt(0).toUpperCase() + v.slice(1) : "";
 }
 
@@ -6558,7 +6656,7 @@ function persistSessionModel(sel) {
   pendingModelPersist = fetch("/api/chat/session/" + encodeURIComponent(currentSessionId) + "/model", {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
-    body: JSON.stringify({ providerID: sel.providerID, modelID: sel.modelID }),
+    body: JSON.stringify({ providerID: sel.providerID, modelID: sel.modelID, variant: sel.variant || undefined }),
   }).catch(function (err) { console.error("[model] session non mise à jour", err); });
 }
 
@@ -6660,7 +6758,9 @@ function hideFloatTooltip() {
 
 function modelRowHtml(item) {
   var providerName = item.providerName || item.providerID;
-  var variants = Array.isArray(item.variants) ? item.variants : [];
+  var variants = (Array.isArray(item.variants) ? item.variants : [])
+    .map(function (v) { return v && typeof v === "object" ? String(v.id || "") : String(v || ""); })
+    .filter(Boolean);
   var currentVariant = selectedModel && selectedModel.providerID === item.providerID && selectedModel.modelID === item.modelID ? String(selectedModel.variant || "") : null;
   var isCurrent = currentVariant !== null;
   var contextHtml = item.context ? '<span class="model-item-ctx" title="Contexte">- ' + esc(formatTokens(item.context)) + '</span>' : '';
@@ -8026,7 +8126,7 @@ async function loadActivity() {
     renderProjectActivityCharts();
     var files = agents.map(function (a) { return a.agent_file; });
     if (!activitySelectedAgent || files.indexOf(activitySelectedAgent) < 0) {
-      activitySelectedAgent = activityDefaultAgent(files, rows, watcherCalls.calls || []);
+      activitySelectedAgent = activityDefaultAgent(files, rows, activityData.watcherCalls);
     }
     renderActivityAgentCards();
     loadActivityTraceForAgent(activitySelectedAgent);
@@ -9383,29 +9483,42 @@ function formatTokensCompact(n) {
   return (num / 1000).toFixed(1) + "K";
 }
 
-function updateUsageRing(pct, tokens, limit) {
+function updateUsageRing(pct, tokens, limit, cachedPct) {
   const ring = document.getElementById("chat-usage-ring");
   const text = document.getElementById("chat-usage-ring-text");
   const tokensEl = document.getElementById("chat-usage-tokens");
   const fg = ring ? ring.querySelector(".chat-usage-ring-fg") : null;
   if (!ring || !text || !fg) return;
+  var cachedLabel = (typeof cachedPct === "number" && Number.isFinite(cachedPct))
+    ? " · " + cachedPct.toFixed(1) + "% cached" : "";
   if (typeof pct !== "number" || !Number.isFinite(pct)) {
     fg.style.strokeDasharray = "0 100";
     text.textContent = "—";
-    if (tokensEl) { tokensEl.textContent = ""; tokensEl.classList.remove("has-usage"); }
+    if (tokensEl) {
+      if ((tokens && Number(tokens) > 0) || cachedLabel) {
+        tokensEl.textContent = "(" + formatTokensCompact(tokens || 0) + cachedLabel + ")";
+        tokensEl.classList.add("has-usage");
+        tokensEl.title = "Tokens utilisés" +
+          (cachedLabel ? " · " + cachedPct.toFixed(1) + "% en cache" : "");
+      } else {
+        tokensEl.textContent = "";
+        tokensEl.classList.remove("has-usage");
+      }
+    }
     ring.classList.remove("has-usage");
-    ring.title = "Usage du contexte : inconnu";
+    ring.title = "Usage du contexte : inconnu" + cachedLabel;
     return;
   }
   const clamped = Math.max(0, Math.min(100, pct));
   fg.style.strokeDasharray = clamped + " 100";
   text.textContent = Math.round(clamped) + "%";
   if (tokensEl) {
-    tokensEl.textContent = "(" + formatTokensCompact(tokens) + ")";
+    tokensEl.textContent = "(" + formatTokensCompact(tokens) + cachedLabel + ")";
     tokensEl.classList.add("has-usage");
     tokensEl.title = "Tokens utilisés" +
       (limit ? " : " + Number(tokens || 0).toLocaleString("fr-FR")
-        + " / " + Number(limit).toLocaleString("fr-FR") : "");
+        + " / " + Number(limit).toLocaleString("fr-FR") : "") +
+      (cachedLabel ? " · " + cachedPct.toFixed(1) + "% en cache" : "");
   }
   ring.classList.add("has-usage");
   ring.title = "Usage du contexte : " + Math.round(clamped) + " %" +
@@ -9433,7 +9546,7 @@ async function refreshUsageRing(sessionId) {
     if (!resp.ok) return;
     const data = await resp.json().catch(function () { return {}; });
     if (data && data.ok) {
-      updateUsageRing(data.usage_pct, data.usage_tokens, data.usage_limit);
+      updateUsageRing(data.usage_pct, data.usage_tokens, data.usage_limit, data.cached_pct);
     }
   } catch (err) {
     // Silencieux : l'indicateur reste sur sa dernière valeur.

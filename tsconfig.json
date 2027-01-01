@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "esModuleInterop": true,
+    "types": ["node"],
+    "outDir": "dist",
+    "rootDir": ".",
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": [
+    "cli/**/*.ts",
+    "engine/**/*.ts",
+    "runtimes/opencode/server/**/*.ts",
+    "runtimes/opencode/watcher/**/*.ts",
+    "runtimes/opencode/mcp/**/*.ts",
+    "runtimes/opencode/shared/**/*.ts",
+    "tests/**/*.ts"
+  ]
+}

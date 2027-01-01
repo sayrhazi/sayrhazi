@@ -66,9 +66,31 @@ if ((Test-Path -LiteralPath $modelsSource) -and -not (Test-Path -LiteralPath $mo
     Copy-Item $modelsSource $modelsTarget
 }
 
-# .gitignore de .opencode (OpenCode + Sayrhazi).
+# .gitignore de .opencode (OpenCode + Sayrhazi) - equivalent natif de
+# ensureGitignore (engine/install/gitignore.ts), sans dependance externe.
 try {
-    python (Join-Path $sourceRoot 'engine\gitignore.py') --opencode $opencode
+    $giPath = Join-Path $opencode '.gitignore'
+    $giCreated = -not (Test-Path -LiteralPath $giPath)
+    $giExisting = @()
+    if (-not $giCreated) {
+        $giExisting = Get-Content -LiteralPath $giPath | ForEach-Object { $_.Trim() }
+    }
+    $giWanted = @('state/', 'backup/')
+    if ($giCreated) {
+        $giWanted = @('node_modules', 'package.json', 'package-lock.json', 'bun.lock', '.gitignore') + $giWanted
+    }
+    $giMissing = @($giWanted | Where-Object { $giExisting -notcontains $_ })
+    if ($giMissing.Count -gt 0) {
+        $utf8 = [System.Text.UTF8Encoding]::new($false)
+        if ($giCreated) {
+            [System.IO.File]::AppendAllText($giPath, "# OpenCode`n", $utf8)
+        } else {
+            [System.IO.File]::AppendAllText($giPath, "`n", $utf8)
+        }
+        foreach ($entry in $giMissing) {
+            [System.IO.File]::AppendAllText($giPath, "$entry`n", $utf8)
+        }
+    }
 } catch {
     Write-Host "Avertissement : .gitignore non mis a jour ($($_.Exception.Message))" -ForegroundColor Yellow
 }
@@ -76,7 +98,14 @@ try {
 # Le dossier personnel OpenCode (~/.opencode/agent) reflete le projet :
 # OpenCode y lit le `model:` de chaque agent au lancement.
 try {
-    python (Join-Path $sourceRoot 'engine\agent_sync.py') --project $resolvedProject --core $sourceRoot
+    $homeAgent = Join-Path $HOME '.opencode\agent'
+    New-Item -ItemType Directory -Path $homeAgent -Force | Out-Null
+    foreach ($name in @('ali.md', 'bamse.md', 'hadji.md', 'hifadhui.md', 'nasuya.md', 'zawadi.md')) {
+        $src = Join-Path $agentTarget $name
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $homeAgent $name) -Force
+        }
+    }
 } catch {
     Write-Host "Avertissement : synchronisation de ~/.opencode/agent impossible ($($_.Exception.Message))" -ForegroundColor Yellow
 }

@@ -8,8 +8,6 @@ Thumbs.db
 .env
 .env.*
 !.env.example
-__pycache__/
-*.py[cod]
 .pytest_cache/
 .venv/
 venv/
@@ -29,6 +27,9 @@ node_modules/
 coverage/
 dist/
 build/
+# Capture OpenAPI locale (576 Ko, régénérable via GET /openapi.json sur un
+# serveur v2 ; non consommée par les tests)
+tests/fixtures/openapi-v2.json
 
 # Brouillons locaux (idees, audits) - jamais pushes
 Sayrhazi-installer.md
