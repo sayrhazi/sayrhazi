@@ -1,0 +1,847 @@
+[
+ {
+  "id": "evt_2c6a2a6a7001lt4QL80N3Lp4rE",
+  "type": "server.connected",
+  "data": {
+   "stream": "029ac2d0-67f3-4329-a230-e20d389282e4"
+  }
+ },
+ {
+  "id": "evt_2c6a2ac8c001lhCNC1d03zpoZC",
+  "created": 1798628879500,
+  "type": "session.created",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "slug": "proud-otter",
+   "version": "2.7.0",
+   "projectID": "c447a3723710f852485251dec726cf86b061963d",
+   "location": {
+    "directory": "/bench/project-smoke"
+   },
+   "subpath": "",
+   "title": "capture-27-outil2",
+   "agent": "ali"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 0,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2afbf001VWTbbOh0EY1Oh8",
+  "created": 1798628880319,
+  "type": "session.inbox.enqueued",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "inboxID": "msg_2c6a2afbc001dCRaIe8ZAzMQuP",
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "item": {
+    "type": "user",
+    "payload": {
+     "text": "Lis AGENTS.md a la racine du projet, puis lis .opencode/sayrhazi.yaml, et dis-moi uniquement le premier titre de AGENTS.md."
+    },
+    "delivery": "steer"
+   }
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 1,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2afc5001GWOIgu7pDm3K8B",
+  "created": 1798628880325,
+  "type": "session.execution.started",
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 2,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2afd3001oTNrlW84nFAoaY",
+  "created": 1798628880339,
+  "metadata": {
+   "instructions": {
+    "initial": true
+   }
+  },
+  "type": "session.instructions.updated",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "delta": {
+    "core/codemode": "6693ad364298cf361ce61fe4d5f3625dd5f6046eb39f44febb4d24d7b392dbfc",
+    "core/skill-guidance": "8394362d28c82fa4d13c7a9f5568c05680f6687e07db8f426a0e3c92f3027dc9",
+    "core/instructions": "02559373514626474dc82c4a57046c9b0bd2a443d07f22a7a3c7ec47a24a2af4",
+    "core/date": "ddc7145b7bb30b3062973f28938fbe5802d318bd9b503941aa324cddd2d28814",
+    "core/environment": "3e2ba8addf8279e7386d522f5856b60858f6bb48b501a3693d144d05006759ff",
+    "core/temp-dir": "1ba53ed1fcca58eac6f4b6463415ba35d96186080efcaa69c3f162418a2d5870"
+   }
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 3,
+   "version": 2
+  }
+ },
+ {
+  "id": "evt_2c6a2afd7001Sy7YvleEHu9JsN",
+  "created": 1798628880343,
+  "type": "session.inbox.delivered",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "inboxID": "msg_2c6a2afbc001dCRaIe8ZAzMQuP"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 4,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2bfd5001LTdEeVKa9QIWyG",
+  "created": 1798628884437,
+  "type": "session.step.started",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "agent": "ali",
+   "model": {
+    "id": "big-pickle",
+    "providerID": "opencode"
+   },
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "started": 1798628880355
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 5,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2bfe2001qfmY6AEGm41E5l",
+  "created": 1798628884450,
+  "type": "session.step.first-token",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 6,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2bfe6001OsrGgi5mSobwlf",
+  "created": 1798628884454,
+  "type": "session.tool.input.started",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "id": "984a031d-a693-477f-8993-08e9dc16bbf7",
+   "name": "read"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 7,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2bff1001w2cMpABX7snVYN",
+  "created": 1798628884465,
+  "type": "session.tool.input.started",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "id": "21898123-b857-48dc-94fd-ef502154ea70",
+   "name": "read"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 8,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2bfff001fvPoHaS2Gkm0kh",
+  "created": 1798628884479,
+  "type": "session.reasoning.started",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "ordinal": 0,
+   "native": {
+    "reasoningField": "reasoning_content"
+   }
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 9,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2c0040010PzBAFrOObZUUn",
+  "created": 1798628884484,
+  "type": "session.reasoning.ended",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "ordinal": 0,
+   "text": "",
+   "native": {
+    "reasoningField": "reasoning_content",
+    "reasoningDetails": [
+     {
+      "type": "reasoning.encrypted",
+      "data": "o2d2ZXJzaW9uAW5lbmNyeXB0ZWRfZGVrc4GjZmtla19pZHhANGFmZWQyNWRhNWM2Yjc1NDQ1NDVkMDAzYjdhODQzZTEyZmU3ZWU2MTEwZTI4ZWU4MWU0ZTA2NjI3YWVkZjVjMm1lbmNyeXB0ZWRfZGVrWQEABVmFbHnMiMQ5VCfw3aewVlLcq2LOSX3MZYcpzhqVucgLdw30yqzSvAXrKt19vsOjsBKxs6x88nNpJRB5qr3LPjCvy5HWXbW9M1g5VJrXFdqIJJLvV0xuRWgmQPm7eP4N3HzqH6Lf67lZUUSkz_iQrIzmY1OQ2X8tLic-rhY5ZOe1bKlSNCvBmkoOTNmjP0cZYRA0eqUziZ9kqJtKkasZhXgiyhDqSQVGkiCXsAtGX-uLQJm28PjqR1ufXth54Ix7VB5UjucP2g4CFA9MPd7QwmYkXGp6U3VFIwOjizeSx3F9TjuOpiMR1d6Z2ayQVoPJcgsrxFKGQrrZH-r0jUIBX2N0YWdYIFVWlYpXs4_aLmz7Z8mm3tyKfWnBjUzuViQM2UwtJ8z-cWVuY3J5cHRlZF9jb250ZW50WQN4Z0FBQUFBQnJOT1lWbnFvR1BuOUV0bWQtaWxFV3lEY2VhYnZfX1lzdGJiS1k0UlBzQW1wdm45WXh3d0JXUHBETl9GM0R4MUpKNGFueGZlYk1tZ0RkTklyR0tjeUtad3dvc1hpcHV1TVRTRDU5THhnLWliQXRRc09RX0NqZ0ZFV3lDYzliUUc5Um9zdHlNY0JhX0h2SENYRmlRdVlwSXJrbzVsX0E3QzBQVjlIck9FZGtWdlF5enJ4eEVtNXhXTXlfN1d4T2pzT0NkazRjM2pOMEJuOGVxRHRCaGk2QXRrZkE3S1Fnd2Nhc1hhUGFVOGExZEhnUUpkbWZHWDhod3ZWUzFZNE5JTG5WbnIyU0JsS0xORXJma3hOeTZOQnhCb1FiTFp0RjFXQkpnNnAzdGZlSEhUYlpFZWZUcHF3TXlaUkJDang3VHR0a0xVbG1YOXdncHNZZ2ZpbEVNa0IycENXMGFnRnRBNmswM09BQlJvX09tcC1IR3JBeDlINWVmbzRBSzA5bHFydWRQbkFCUWVEWXdwNFkyVUczREoyeWIxaFQ4b01KeTBXLTRHXzNsbkc1SVZiYjlhQlV6R1I5ZTIzS1BvaVBrR0hpdzRDNEFkajFqbE8wNUtXbVNKbDl4S2xieVhmYjBDdmxwUnhSOTlzaWdJcUFHMFl2VVNIMnNWYUNxbDVYMVFfQW1WaHRiMUJ1cGRpZUpFZF90YkFuNE1rUzZ0NlRtMGQwbVhtWUEzRnlsb2ZjZEsyaHFFRVJObjhvMmdEN0I0NmY1MVhKSEVVd2t2NlNja0ZMLXJ3TUxvc01raEUzeEtQRk93TkV1aEotbFRvSjJMZGNCeVpnTFBST3k2MFRYRGlHYTM4NjZKZzRTVWY4TjFyZmRXN3RoY3IwSGxZMGRpTG1lczk2emIxcWZjLV9rWE5CMWo0aFZ4UHN6ZzVkMEYtaUVkNGtTaWpWVUs5bHQ4aHVEWkhaVDEwaDd6VUFjaTJQcFVFNlZocTlxY0lCYzZ6WkRRLTNkc0dzMFRUWDUybDRXejBKWGw1UUhIS1dFNzlvcWFmcmxjR2J4TDlsTnVGS2NQTmJGY0lwY0x3MEo3TGhZcHhoTkhFRmg0aktKa0tVdi1QQ3NSckxNcWtqby04QW9YUXZoUWlmQW1YdWtqbzRydkJ6MG5TZGdWRmtLWGs9",
+      "format": "nested-reasoning-summary"
+     }
+    ]
+   }
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 10,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2c00c0012luwjU0421EnYN",
+  "created": 1798628884492,
+  "type": "session.tool.input.ended",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "id": "984a031d-a693-477f-8993-08e9dc16bbf7",
+   "text": "{\"path\": \"AGENTS.md\"}"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 11,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2c012001SyP6ol4KPBeQn8",
+  "created": 1798628884498,
+  "type": "session.tool.called",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "id": "984a031d-a693-477f-8993-08e9dc16bbf7",
+   "input": {
+    "path": "AGENTS.md"
+   },
+   "executed": false
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 12,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2c019001ZAteZuV1Jh33fN",
+  "created": 1798628884506,
+  "type": "session.tool.input.ended",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "id": "21898123-b857-48dc-94fd-ef502154ea70",
+   "text": "{\"path\": \".opencode/sayrhazi.yaml\"}"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 13,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2c01f001C2Ej8kZXtWd4em",
+  "created": 1798628884511,
+  "type": "session.tool.called",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "id": "21898123-b857-48dc-94fd-ef502154ea70",
+   "input": {
+    "path": ".opencode/sayrhazi.yaml"
+   },
+   "executed": false
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 14,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2c029001giz0AJsGTHdpC3",
+  "created": 1798628884521,
+  "type": "session.step.streamed",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 15,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2c053001xdX1NwdSXMoTR0",
+  "created": 1798628884563,
+  "type": "session.tool.success",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "id": "984a031d-a693-477f-8993-08e9dc16bbf7",
+   "content": [
+    {
+     "type": "text",
+     "text": "Read file AGENTS.md, lines 1-3\n1: # Règles du projet — Sayrhazi\n2: \n3: Projet de banc 2.7.0."
+    }
+   ],
+   "metadata": {
+    "truncated": false
+   },
+   "executed": false
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 16,
+   "version": 2
+  }
+ },
+ {
+  "id": "evt_2c6a2c060001XebTRxSuxi5ZH4",
+  "created": 1798628884576,
+  "type": "session.tool.success",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "id": "21898123-b857-48dc-94fd-ef502154ea70",
+   "content": [
+    {
+     "type": "text",
+     "text": "Read file .opencode/sayrhazi.yaml, lines 1-66\n1: # Configuration locale de Sayrhazi.\r\n2: # Ce fichier décrit le projet courant ; il ne lance aucun service.\r\n3: workflow:\r\n4:   name: Sayrhazi # Ne pas modifier\r\n5:   version: \"0.21.1\" # Ne pas modifier\r\n6: \r\n7: project:\r\n8:   name: A_COMPLETER # Renseigner le nom du projet\r\n9:   description: A_COMPLETER # La description\r\n10:   type: application # application | website | api | library | other\r\n11: \r\n12: agents:\r\n13:   # Noms d'affichage des agents, modifiables librement par projet.\r\n14:   # Les fichiers agent/*.md et les roles restent stables : seul le nom presente change.\r\n15:   architect: Nasuya\r\n16:   builder-front: Ali\r\n17:   builder-back: Bamse\r\n18:   reviewer: Hadji\r\n19:   security: Hifadhui\r\n20:   qa: Zawadi\r\n21: \r\n22: technical:\r\n23:   language: A_COMPLETER\r\n24:   framework: A_COMPLETER\r\n25:   database_type: none # postgresql | mongodb | sqlite | mysql | none (moteur, pas le nom)\r\n26:   database_driver: none # sequelize | prisma | typeorm | pg | mongoose | knex | drizzle | none (librairie d'acces)\r\n27:   database_name: null # Nom de la base (null si database_type: none)\r\n28:   package_manager: yarn # npm\r\n29: \r\n30: commands:\r\n31:   install: yarn install # npm install\r\n32:   dev: yarn dev # npm run dev\r\n33:   build: A_COMPLETER\r\n34:   test: A_COMPLETER\r\n35:   lint: A_COMPLETER\r\n36: \r\n37: runtime:\r\n38:   # URL locale du projet (utilisee par Zawadi pour la QA). Ajuster selon la stack : Vite 5173, Next.js 3000, Nest.js 3001... Mettre null si aucun serveur local.\r\n39:   local_url: http://localhost:5173\r\n40: \r\n41: quality:\r\n42:   security_audit_required_by_default: true\r\n43:   visual_qa_required: false\r\n44:   design_required: false\r\n45:   required_checks: []\r\n46: \r\n47: skills:\r\n48:   # Skills Sayrhazi : doctrine modulaire chargee par les agents (docs/skills.md).\r\n49:   # mode off (defaut) ne charge rien ; manuel charge enabled + les ids declares\r\n50:   # dans plan.txt (`skills: [id]`). disabled est absolu, jamais reintroduit.\r\n51:   mode: off\r\n52:   enabled: []\r\n53:   disabled: []\r\n54: \r\n55: session:\r\n56:   # Politique de rotation des sessions OpenCode (watcher). OpenCode est l'unique\r\n57:   # autorité sur les métriques du contexte (tokens, fenêtre, compaction) ;\r\n58:   # Sayrhazi ne consomme que ces données et applique son propre seuil.\r\n59:   max_usage: 85 # pourcentage d'usage au-delà duquel une nouvelle session est ouverte\r\n60:   # Durée max d'un appel agent (secondes) : au-delà, tout l'arbre de processus est arrêté.\r\n61:   call_timeout: 7200\r\n62: \r\n63: integration:\r\n64:   docker_required: false\r\n65:   docker_reason: null\r\n66:   playwright_available: false\r"
+    }
+   ],
+   "metadata": {
+    "truncated": false
+   },
+   "executed": false
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 17,
+   "version": 2
+  }
+ },
+ {
+  "id": "evt_2c6a2c066001YRi7rAESrAJVRz",
+  "created": 1798628884582,
+  "type": "session.step.ended",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2afe0001mZqdiPV401BsyT",
+   "finish": "tool-calls",
+   "rawFinish": "tool_calls",
+   "tokens": {
+    "input": 5796,
+    "output": 36,
+    "reasoning": 135,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "cost": 0
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 18,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2c06b0015J4c6Xhwz2hJJJ",
+  "created": 1798628884587,
+  "type": "session.usage.updated",
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "cost": 0,
+   "tokens": {
+    "input": 5796,
+    "output": 36,
+    "reasoning": 135,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  }
+ },
+ {
+  "id": "evt_2c6a2ce8b001neePR2fSiIjc5B",
+  "created": 1798628888203,
+  "type": "session.step.started",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "agent": "ali",
+   "model": {
+    "id": "big-pickle",
+    "providerID": "opencode"
+   },
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "started": 1798628884664
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 19,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2ceb7001KmrOluIG6YYVFS",
+  "created": 1798628888247,
+  "type": "session.step.first-token",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 20,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2cebb001gM9vJTWaYo6m4U",
+  "created": 1798628888251,
+  "type": "session.reasoning.started",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "native": {
+    "reasoningField": "reasoning_content"
+   }
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 21,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2cec00014t3xps1ieYrWjw",
+  "created": 1798628888256,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": "**"
+  }
+ },
+ {
+  "id": "evt_2c6a2cf29001vWsSEjobthCfOg",
+  "created": 1798628888361,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": "Reviewing the task**\n\nThe user asked me to read AGENTS.md at"
+  }
+ },
+ {
+  "id": "evt_2c6a2cf8f001BTkgp359c12ptJ",
+  "created": 1798628888463,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": " the project root, then .opencode/sayrhazi.yaml, and only"
+  }
+ },
+ {
+  "id": "evt_2c6a2cff4001V0evxYG3flWlow",
+  "created": 1798628888565,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": " provide the first title from AGENTS.md. I've already read both files, and the first title in AG"
+  }
+ },
+ {
+  "id": "evt_2c6a2d05a001Zrdz4h2NUFCFVC",
+  "created": 1798628888667,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": "ENTS.md is `# Règles du projet — Sayrhazi`. \n\nNow, I"
+  }
+ },
+ {
+  "id": "evt_2c6a2d0c0001dtyxYTQrwqnlID",
+  "created": 1798628888769,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": " just need to make sure I only give the first title as requested."
+  }
+ },
+ {
+  "id": "evt_2c6a2d314001SapS2foAE2Md14",
+  "created": 1798628889364,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": "\n\n**"
+  }
+ },
+ {
+  "id": "evt_2c6a2d380001T6Jy7wTICIh3jI",
+  "created": 1798628889472,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": "Finalizing the response**\n\nThe user asked for just the first title from AGENTS.md, so I’ll keep"
+  }
+ },
+ {
+  "id": "evt_2c6a2d3f2001pXnNHWklxPpKtb",
+  "created": 1798628889586,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": " it minimal and provide only that title. I"
+  }
+ },
+ {
+  "id": "evt_2c6a2d458001x61EcoqVb7x70w",
+  "created": 1798628889688,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": "’ll make sure to follow the instructions: respond in French, no emojis, and use proper"
+  }
+ },
+ {
+  "id": "evt_2c6a2d4c4001AmmRheTzKHQRud",
+  "created": 1798628889796,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": " French"
+  }
+ },
+ {
+  "id": "evt_2c6a2d52b0010z7JmIqHRPt0Tr",
+  "created": 1798628889899,
+  "type": "session.reasoning.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": " typography. The title already has the correct formatting, so I don’t need to change anything. \n\nI’ll just give the title as requested."
+  }
+ },
+ {
+  "id": "evt_2c6a2d547001waazLHmw9WFpcG",
+  "created": 1798628889927,
+  "type": "session.text.started",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 22,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2d555001pibKHgeYWb5qjo",
+  "created": 1798628889941,
+  "type": "session.text.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": "#"
+  }
+ },
+ {
+  "id": "evt_2c6a2d559001sSK7m0ymsXjPlf",
+  "created": 1798628889946,
+  "type": "session.reasoning.ended",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "text": "**Reviewing the task**\n\nThe user asked me to read AGENTS.md at the project root, then .opencode/sayrhazi.yaml, and only provide the first title from AGENTS.md. I've already read both files, and the first title in AGENTS.md is `# Règles du projet — Sayrhazi`. \n\nNow, I just need to make sure I only give the first title as requested.\n\n**Finalizing the response**\n\nThe user asked for just the first title from AGENTS.md, so I’ll keep it minimal and provide only that title. I’ll make sure to follow the instructions: respond in French, no emojis, and use proper French typography. The title already has the correct formatting, so I don’t need to change anything. \n\nI’ll just give the title as requested.",
+   "native": {
+    "reasoningField": "reasoning_content",
+    "reasoningDetails": [
+     {
+      "type": "reasoning.encrypted",
+      "data": "o2d2ZXJzaW9uAW5lbmNyeXB0ZWRfZGVrc4GjZmtla19pZHhANGFmZWQyNWRhNWM2Yjc1NDQ1NDVkMDAzYjdhODQzZTEyZmU3ZWU2MTEwZTI4ZWU4MWU0ZTA2NjI3YWVkZjVjMm1lbmNyeXB0ZWRfZGVrWQEAXVuV4RLNsBj2vPDdrdKesHu0ipJ20PFVbTGyOpbwDr17diQBdO253Fh50wlxHCrusBuSufGvj8r1E5SHaYG3xj905a5_mwE2_YaiEvEUNrzBWTyaf18AnD7hM2QqQkmRgWIJ9IVLzDMY9ZIX2aMQix7sM4riQMKJqL2lGMPekO2yC4TFFE859qMBq8RJF14MaSnjHGi6LxYXQq6uvKefDY-jWYAV3vyVDpvCbsruMKfk7viS1wr9bKMU5h8PGi3i_otsAgf5ZH8m3vBY0mGwdYZEe0spjJx1DLIsl80viK26AqUfLxX0Ti0C_mIhsXZiwmOpaEXicdRsRds2oVJLHWN0YWdYIEsCilTRSOZe2WRAOwRTgrMHthYToxBks24DFQQftJc3cWVuY3J5cHRlZF9jb250ZW50WQTkZ0FBQUFBQnJOT1lhMW9fV2M1bTdoTWN2elF1LUhQZWRnV19kcmRjbjVOazNfd3NSZEdlQzdCUUNnVm5hNmtua1l2akZEVUZFRFczMENPTFRHZUdwUVctT1BUY2hVWDNnYUswXzVMdG1Qdm85dzdMVHRBOTl1bVJRT19hSWxQMzBYVk1yTVJ4dXZRYVJWd3doQnpxdVdnYzVWTHhJcXpVQlhSUkUyYWtfVTFMQm92cV9jT1pLUUtIZUpRR3hyWlh6YTgxbTlGNDVFanRKV3dfVHV1NnNzRk8xekxkczg3OGdGdDlPQi1QX1lqRnlqS3NHWWZWdmVzUzVqdjVnMno2bUhJaVhIQVJ5WFpxUmJyV1VNeXdjM1dhczcteFd3OTg4MjM4ekNualhQYVVFdnNKeGU0TW5Vckxpdm1uejRONzhYOEhnX3drQjNpT1FqeWZTd1d0QmRBNFJjTkVwaGRVZWEwampxUTZQWnpndHp5QmlFT0hrU051U2pBa2NRS2s1bUFRS09xUjE2by04MTN3cjlkcXdTOTFET2hiQzRMZWVIcWhFN1YxdGtKUUloRjdoeW92TUxoeXJYTi03VnBKN01xX1VKVWFDa2oxWlJjTFhoM21QbnkwVzBJX09mTmJ3SjBJQjIxcVJPLXlucFVQYkhDX1Y5OF9NWWxQb0JMRkJDeXNhX29JckZ5b09La2tCN25aR3Zjb3FhSFZ4OXJQTVVERUxpc0FGaUM1UlI0ZmlLSG1Lb1lyTVRacnNPUE5TdWk3c0ZXWnBHWW4wMzNsRlI3cjZPQW5reEtGbWhjZF9qcjFEMktmaUtBOGtQRFluQmhZclhNOFZqd1NmeVdneVBUY1kwVy10YkIyWUhlNFFLQWtJMWlmLXMzZEZTTWR0dmlUSU5pV1V6WmNVbnJWRkdONkFaWEZZSkR3YUhCRnh4aGFXM2pldjJTT3g4Skt0NGdaSENrMEEzUzhJRFZiT2hkbUhLcjE4dVBna3M4alR6RHNROGdEcFlZSmRJeDZCZmF0eGVGUmE3bTZ5dlZodG5leGs1ak93Z05nXzlHbGFRcWJjU1RRMEQ5TzBXNmtoMU9MOWNBWFV5UWpsaXEyaTlBTHU3Vk1UMnpMS3I1TTh3cEZGT2h5ZmVNa2FfczN3SjQ3TjMxY3VIOGJHaDUzVmcySF81ZkYtbk1YRTdENHRBWEZRQ2JXbDJ5MzU1VXhSWldrbE5OQXdPbG9TUnNDOTM0T2FrUU9wMnBKaVZ4WUhMT0FFanpfMmcwbWpvTzdYTmFNX1RSbTV0YXN1V1YzenBiQWJxOG9vWGdiejZ2SmtUd0hQNEFjMXBXd0hYWGdmNWxfcXdZVDMtNm1jdUFncnVQUW5jc2dCbV9WYmNzQnRLZm5HcWJ2eHByenVXRk1TYk1GRmtFLWdJSERXT0NGOHFtb0FDNXJBSXpBTkpxdndXd3hsQzIzQkFVLTF0dWk5Y0VjY3hOWjZpM1JKbUkzUTFrN09wRmN1Nkw4aUtjcC10SGppMTU4ejlvS2FHN3U1VUNDWHNrMldsQU5PbTNqaGlVUTF0REdxVHRDYmxIMDJNWDh3WWx0VVNaX2R6bE9DMzU3M1Jhc203aHB3NXpOM0lDQ3lSamtPakhOTlhCdE9XLWItRW1lY0NPZWd5WGxOYmc9PQ==",
+      "format": "nested-reasoning-summary"
+     }
+    ]
+   }
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 23,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2d567001Jh4vkpS3beZgdT",
+  "created": 1798628889959,
+  "type": "session.text.delta",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "delta": " Règles du projet — Sayrhazi"
+  }
+ },
+ {
+  "id": "evt_2c6a2d5690011EHWv2e1WDywne",
+  "created": 1798628889961,
+  "type": "session.text.ended",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "ordinal": 0,
+   "text": "# Règles du projet — Sayrhazi"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 24,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2d571001csKi1J6nEnlnNp",
+  "created": 1798628889969,
+  "type": "session.step.streamed",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 25,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2d588001WigLIiyrJko4Dm",
+  "created": 1798628889992,
+  "type": "session.step.ended",
+  "location": {
+   "directory": "/bench/project-smoke"
+  },
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "assistantMessageID": "msg_2c6a2c0a7001UirBsE6z4Jg02d",
+   "finish": "stop",
+   "rawFinish": "stop",
+   "tokens": {
+    "input": 1033,
+    "output": 21,
+    "reasoning": 198,
+    "cache": {
+     "read": 5632,
+     "write": 0
+    }
+   },
+   "cost": 0
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 26,
+   "version": 1
+  }
+ },
+ {
+  "id": "evt_2c6a2d58f001vyM3qQRGcB7PZf",
+  "created": 1798628889999,
+  "type": "session.usage.updated",
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy",
+   "cost": 0,
+   "tokens": {
+    "input": 6829,
+    "output": 57,
+    "reasoning": 333,
+    "cache": {
+     "read": 5632,
+     "write": 0
+    }
+   }
+  }
+ },
+ {
+  "id": "evt_2c6a2d5db001Zs8WRw2AGiBWgP",
+  "created": 1798628890075,
+  "type": "session.execution.succeeded",
+  "data": {
+   "sessionID": "ses_d395d537bffetA2UipRh4hulKy"
+  },
+  "durable": {
+   "aggregateID": "ses_d395d537bffetA2UipRh4hulKy",
+   "seq": 27,
+   "version": 1
+  }
+ }
+]

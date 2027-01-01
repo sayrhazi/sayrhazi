@@ -9,7 +9,7 @@ instructions.md   # doctrine en francais, sans nom de projet en dur
 checklist.yaml    # optionnel : points de sortie (verifier, required)
 ```
 
-Domaines : `planning` (Lawibrahim), `design` (Ali), `backend` (Bamse),
+Domaines : `planning` (Nasuya), `design` (Ali), `backend` (Bamse),
 `review` (Hadji), `security` (Hifadhui), `qa` (Zawadi).
 
 ## Regles d'ecriture
@@ -27,10 +27,10 @@ Domaines : `planning` (Lawibrahim), `design` (Ali), `backend` (Bamse),
 ## Validation
 
 ```bash
-python engine/checker.py <projet>
-python tests/test_core.py
+yarn build && node dist/cli/main.js check <projet>
+yarn test
 ```
 
-Le catalogue est valide par `engine/skill_registry.py` (`validate_skill`,
-`load_catalog`) et affiche par `tunda sayrhazi`. Reference utilisateur :
+Le catalogue est valide par `engine/skills/registry.ts` (`validateSkill`,
+`loadCatalog`) et affiche par `tunda sayrhazi`. Reference utilisateur :
 `docs/skills.md`.

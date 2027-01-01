@@ -4,6 +4,8 @@
 
 L'installation nécessite uniquement un projet existant, Git est recommandé, et PowerShell sous Windows ou Bash sous Linux. Sayrhazi ne nécessite pas Docker. Docker n'est ajouté que si le projet applicatif en a besoin.
 
+Depuis la migration 1.0 (en cours, voir `docs/opencode-v2-migration-plan.md`) : **Node.js >= 24** requis (la CLI et le serveur sont compilés en TypeScript puis exécutés par Node), et OpenCode **v2** (dernière version publiée `2.x.x`, par exemple `npm install -g @opencode/cli`). La ligne publiée reste pour l'instant la 0.21.x (Python) tant que la 1.0.0 n'est pas publiée.
+
 ## Depuis n'importe quel projet (recommandé)
 
 Via npm (pas de clone requis) :
@@ -79,7 +81,7 @@ pas réécrire des fiches produites par un noyau plus récent.
 
 ## Dashboard web
 
-Le dashboard web (serveur unifié `sayrhazi-serveur.py`, dans le noyau installé)
+Le dashboard web (serveur unifié TypeScript du noyau, `runtimes/opencode/server/`, compilé dans `dist/`)
 s'ouvre sur **`http://localhost:8363`** via `sayrhazi server` (avec `--root <projet>`
 si la racine n'est pas détectée). C'est l'interface graphique de Sayrhazi : état
 du workflow, rapports des agents, création et suppression de discussions avec les
@@ -88,10 +90,11 @@ sessionID réel), streaming token par token avec indicateurs d'activité, pied d
 bulle agent (modèle + durée de tour) et bouton de copie sous le message utilisateur.
 
 Le watcher est piloté par les boutons Démarrer/Arrêter du dashboard ; il n'y a
-plus de script à lancer manuellement dans `.opencode/`. `sayrhazi-modules.py`
-est le module partagé par le dashboard web (et les tests) pour tout ce qui concerne
-les données coordination, rapports et métriques OpenCode. Il n'a aucune dépendance
-externe, notamment pas `textual`.
+plus de script à lancer manuellement dans `.opencode/`. Les modules TypeScript
+du noyau (`engine/`, `runtimes/opencode/shared/`) sont partagés par le dashboard
+web (et les tests) pour tout ce qui concerne les données coordination, rapports
+et métriques OpenCode ; la lecture de la base v2 passe par `node:sqlite` natif,
+sans dépendance externe.
 
 Pour recharger proprement après mise à jour, faire un Ctrl+F5 ; les assets sont
 servis avec `Cache-Control: no-store`.
@@ -106,7 +109,7 @@ cd <clone>
 
 ## Linux
 
-Le lanceur npm utilise `python3` hors Windows. Deux différences avec Windows méritent d'être connues, toutes deux rencontrées à l'usage :
+Le lanceur npm exécute le code compilé (`dist/`) sous Node.js, identiquement sur Windows et Linux. Une différence avec le PATH système mérite d'être connue, rencontrée à l'usage :
 
 **`yarn add` n'installe pas la commande sur le PATH.** `yarn add` place le binaire dans `./node_modules/.bin`, qui n'est pas dans le PATH : `sayrhazi` reste « commande introuvable ». Seul `npm install -g sayrhazi` installe réellement la commande. De même, `yarn remove -r sayrhazi` est une erreur - `-r` signifie *recursive* et attend des workspaces ; la commande est `yarn remove sayrhazi`.
 
@@ -123,7 +126,7 @@ Sous Linux, seules les commandes du binaire npm sont nécessaires (`sayrhazi`). 
 
 Le script crée `.opencode/agent/`, `resume/`, `history/`, `features/`, `state/` et `backup/`, puis copie les six agents génériques et `models.yaml` (fenêtres de contexte connues). Le runtime (watcher, serveur unifié, dashboard web et ses assets statiques) vit désormais dans le noyau Sayrhazi installé et n'est plus copié dans le projet : `sayrhazi server` le lance depuis le noyau avec le projet cible. `.opencode/state/` (`workflow-state.yaml`, vue de coordination) est local à la machine : ajoutez-le au `.gitignore` du projet. Il crée `AGENTS.md`, `sayrhazi.yaml` et `opencode.json` uniquement lorsqu'ils sont absents. Il ne supprime ni ne remplace les rapports, historiques, décisions ou configuration déjà présents. Le dossier personnel OpenCode (`~/.opencode/agent/`) est aussi synchronisé avec les fiches par défaut du noyau (installateurs shell et PowerShell idem) : c'est la configuration globale lue par OpenCode hors projet. Les choix de modèles faits dans un projet restent dans son `.opencode/agent/` et n'écrasent jamais ce dossier global ; les sessions déjà créées gardent leur propre modèle, que la TUI OpenCode et la GUI Sayrhazi suivent.
 
-Le template `opencode.json` du noyau range les serveurs MCP sous `mcp.servers` (format V2, accepté par OpenCode V1) et garde l'objet `permission` V1 : OpenCode V1 refuse les règles `permissions` V2. Il déclare par défaut `question` et `external_directory` en mode `ask` (les modals natives d'OpenCode s'ouvrent pour ces deux actions) et refuse globalement `playwright_*` et `security_*` ; les autres actions (bash, edit, read, grep, webfetch, …) restent à leur valeur par défaut d'OpenCode. En projet existant, `sayrhazi update` ajoute les règles par défaut manquantes (`question`/`external_directory` en `ask`, refus globaux des MCP) et les serveurs MCP du template absents, avec backup et sans écraser les valeurs déjà présentes (un serveur déclaré, même désactivé, reste tel quel) : le bloc serveurs est normalisé sous `mcp.servers` (`enabled: false` devient `disabled: true`, sans perte) ; seule la forme des permissions suit le format déjà présent du fichier (règles `permissions` V2 ou ancien objet `permission` V1).
+Le template `opencode.json` du noyau range les serveurs MCP sous `mcp.servers` et les permissions sous `permissions` (tableau natif OpenCode v2 ; Sayrhazi 1.0 ne prend en charge que v2). Il déclare par défaut `question` et `external_directory` en mode `ask` (les modals natives d'OpenCode s'ouvrent pour ces deux actions) et refuse globalement `playwright_*` et `security_*` ; les autres actions (shell, edit, read, grep, webfetch, …) restent à leur valeur par défaut d'OpenCode. En projet existant, `sayrhazi update` ajoute les règles par défaut manquantes (`question`/`external_directory` en `ask`, refus globaux des MCP) et les serveurs MCP du template absents, avec backup et sans écraser les valeurs déjà présentes (un serveur déclaré, même désactivé, reste tel quel) : le bloc serveurs est normalisé sous `mcp.servers` (`enabled: false` devient `disabled: true`, sans perte) et l'ancien objet `permission` est converti au format natif `permissions[]` (renommages `bash`→`shell`, `task`→`subagent`, `write`/`patch`→`edit`, motifs imbriqués dépliés), de façon idempotente.
 
 Les fichiers d'agents sont les fichiers fournis par Sayrhazi et peuvent être actualisés par une future version. Pour un projet existant, effectuer un commit ou une sauvegarde avant toute mise à jour et relire les différences.
 
@@ -133,7 +136,7 @@ Compléter `.opencode/sayrhazi.yaml`, notamment `project.name`, les commandes r�
 
 ```powershell
 sayrhazi tunda
-# ou sans alias : python cli/commands/check.py sayrhazi --project .
+# ou sans alias : sayrhazi check --project .
 ```
 
 Ouvrir ensuite OpenCode depuis la racine du projet utilisateur, pas depuis le dépôt Sayrhazi.
@@ -144,7 +147,6 @@ Quand le noyau évolue, mettre à jour depuis un projet déjà intégré :
 
 ```powershell
 sayrhazi update
-# ou multi-plateforme : python cli/main.py update --project <projet>
 ```
 
 Cela réinstalle les agents (mis à jour avec `-Force`), aligne la configuration, supprime les anciens fichiers runtime/dashboard copiés par les versions précédentes (migration vers le noyau installé), affiche `version projet -> noyau`, signale les fichiers `agent/*.md` inconnus du noyau (suppression manuelle), puis relance le check. Configuration, rapports, historiques, décisions, `models.yaml` et `AGENTS.md` ne sont jamais écrasés. Le runtime (watcher, serveur, dashboard) est désormais servi depuis le noyau installé : mettez d'abord le noyau à jour avec `sayrhazi upgrade` (ou `npm install -g sayrhazi@latest`), puis `sayrhazi update` dans chaque projet.

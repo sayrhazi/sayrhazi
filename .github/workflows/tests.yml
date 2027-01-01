@@ -21,37 +21,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
+      - name: Activer Yarn (corepack)
+        run: corepack enable
 
-      - name: Tests du noyau
-        run: python tests/test_core.py
+      - name: Installation des dépendances
+        run: yarn install --frozen-lockfile
 
-      - name: Reproductibilite des services (2 passes)
-        run: |
-          python -m unittest tests.test_core.TestServices
-          python -m unittest tests.test_core.TestServices
-
-      - name: Tests d'integration et CLI
-        if: runner.os == 'Linux'
-        run: |
-          python tests/test_integration.py
-          python tests/test_cli.py
+      - name: Tests TypeScript
+        run: yarn test
 
       - name: Simulation front-end
         if: runner.os == 'Linux'
-        run: node tests/chat_frontend_sim.js runtimes/opencode/scripts/static/sayrhazi-server.js
+        run: node tests/chat_frontend_sim.cjs runtimes/opencode/scripts/static/sayrhazi-server.js
 
-      - name: Coherence du noyau
+      - name: Cohérence du noyau
         if: runner.os == 'Linux'
         run: |
-          python engine/renderer.py --check
-          python engine/bump_version.py --check
+          node dist/engine/agents/renderer.js --check
+          node dist/engine/version/bump-version.js --check
 
       - name: Packaging npm (sans publication)
         if: runner.os == 'Linux'

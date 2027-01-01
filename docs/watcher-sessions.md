@@ -16,7 +16,7 @@ valeur estimée.
 |---|---|
 | OpenCode | Fournir l'utilisation réelle du contexte (tokens, limites, usage %, compaction, sessions) |
 | Sayrhazi | Définir sa propre politique de rotation (seuil configurable) |
-| watch-work.py | Décider quand créer une nouvelle session et l'exécuter |
+| watcher (`runtimes/opencode/watcher/engine.ts`) | Décider quand créer une nouvelle session et l'exécuter |
 
 ## Ce que Sayrhazi ne doit surtout pas faire
 
@@ -33,17 +33,19 @@ d'OpenCode.
 ## Ce que Sayrhazi doit faire
 
 OpenCode expose les données natives (tokens, limites, usage %, compaction,
-sessions). Sayrhazi les consomme via les fonctions déjà présentes dans
-`sayrhazi-modules.py` :
+sessions). Sayrhazi les consomme via les fonctions du module partagé
+`runtimes/opencode/shared/opencode-db.ts` (lecture seule de la base v2 :
+`session_v2`, `session_message`, `session_part`) :
 
-- `last_assistant_message` — dernier message assistant avec tokens
-- `message_context_tokens` — calcul `input + output + reasoning + cache.read + cache.write`
+- `lastAssistantMessage` — dernier message assistant avec tokens
+- `messageContextTokens` — calcul `input + output + reasoning + cache.read + cache.write`
   (miroir exact de la formule d'OpenCode, consommation et non invention)
-- `load_model_limits` — fenêtre de contexte depuis le registre `models.yaml`
+- `loadModelLimits` (`engine/config/models.ts`) — fenêtre de contexte depuis le registre `models.yaml`
   (config statique Sayrhazi, pas une métrique OpenCode)
 
 Sayrhazi compare le résultat au seuil configurable et décide de la rotation.
-watch-work.py exécute la décision.
+Le moteur du watcher (`watcher/engine.ts`, décision dans
+`watcher/session-store.ts`) exécute la décision.
 
 ## Stratégie de rotation
 
@@ -82,8 +84,9 @@ La rotation ne se décide jamais pendant l'exécution (l'agent est synchrone
 via `opencode run`), mais après que l'agent a terminé. Deux conditions
 cumulatives :
 
-1. L'agent doit avoir terminé (pas dans `running_agents`, pas de
-   `session_status: busy` chez OpenCode).
+1. L'agent doit avoir terminé (pas dans le registre des appels en cours
+   `running-calls.json`, pas de session active chez OpenCode via
+   `GET /api/session/active`).
 2. ET le dernier message assistant montre ≥ 85 % OU `time_compacting` a
    changé depuis la dernière vérification.
 
@@ -100,7 +103,7 @@ tâche change.
 watcher:
   task_id: "FEATURE-008"
   sessions:
-    lawibrahim:
+    nasuya:
       session_id: "ses_..."
       created_at: "2026-11-14T17:30:12+01:00"
       last_usage_pct: "42 %"
@@ -122,7 +125,8 @@ rapports » — tout reste comme maintenant. Le fichier n'est qu'un pointeur
 
 ## Statut
 
-Implémenté et validé (0.17.0). `watch-work.py` réutilise `--session` par
-(tâche, agent) avec rotation sur `session.max_usage` (défaut 85 %) ou
-changement de `time_compacting` ; état dans
-`.opencode/state/watcher-state.yaml`.
+Implémenté et validé (0.17.0, porté en TypeScript pendant la migration v2).
+Le moteur du watcher réutilise `--session` par (tâche, agent) avec rotation
+sur `session.max_usage` (défaut 85 %) ou changement de `time_compacting` ;
+état dans `.opencode/state/watcher-state.yaml`, appels en cours dans
+`running-calls.json`.

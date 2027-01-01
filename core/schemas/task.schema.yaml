@@ -4,7 +4,7 @@
 # task_id : chaîne stable recopiée dans chaque rapport, ex. FEATURE-001 ou
 # MPANGO-2026-014 (les deux formats sont acceptés, le validateur exige stabilité et longueur >= 3).
 # status : À IMPLÉMENTER (décision à prendre), INFORMATIF, EN COURS, TERMINÉ
-# (travail achevé), BLOQUÉ, VALIDÉ (décision Lawibrahim prise, déclenche builder au Lot 4).
+# (travail achevé), BLOQUÉ, VALIDÉ (décision Nasuya prise, déclenche builder au Lot 4).
 # TERMINÉ décrit l'achèvement du travail, VALIDÉ décrit un verdict : ne pas les mélanger.
 # Cohérence (vérifiée par engine/report.py) : security_required: true impose
 # `security` dans agents_required, idem visual_qa_required -> qa, design_required -> designer.

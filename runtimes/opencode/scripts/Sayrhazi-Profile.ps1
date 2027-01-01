@@ -10,7 +10,6 @@
 # est canonique ; sans SAYRHAZI_HOME, repli sur le shim npm installe.
 # Bash sensible à la casse : `Sayrhazi` (fonction) et `sayrhazi` (bin npm) coexistent.
 
-$env:PYTHONIOENCODING = "utf-8"
 try { chcp 65001 | Out-Null } catch {}
 try { [console]::InputEncoding = [console]::OutputEncoding = [System.Text.UTF8Encoding]::new() } catch {}
 
@@ -21,12 +20,12 @@ function Sayrhazi-Install {
 
 function Sayrhazi-Check {
     param([string]$ProjectPath = ".")
-    python "$env:SAYRHAZI_HOME\engine\checker.py" $ProjectPath
+    node "$env:SAYRHAZI_HOME\dist\cli\main.js" check $ProjectPath
 }
 
 function Sayrhazi-Update {
     param([string]$ProjectPath = ".")
-    python "$env:SAYRHAZI_HOME\engine\updater.py" --project $ProjectPath
+    node "$env:SAYRHAZI_HOME\dist\cli\main.js" update --project $ProjectPath
     if ($LASTEXITCODE -ne 0) { return }
     Sayrhazi-Check $ProjectPath
 }
@@ -34,7 +33,7 @@ function Sayrhazi-Update {
 function tunda {
     param([string]$Sub = "sayrhazi", [string]$ProjectPath = ".")
     if ($Sub -ne "sayrhazi") { Write-Host "Usage: tunda sayrhazi" -ForegroundColor Yellow; return }
-    python "$env:SAYRHAZI_HOME\cli\commands\check.py" $Sub --project $ProjectPath
+    node "$env:SAYRHAZI_HOME\dist\cli\main.js" tunda --project $ProjectPath
 }
 
 function update {
@@ -46,7 +45,7 @@ function update {
 function info {
     param([string]$Sub = "sayrhazi", [string]$ProjectPath = ".")
     if ($Sub -ne "sayrhazi") { Write-Host "Usage: info sayrhazi" -ForegroundColor Yellow; return }
-    python "$env:SAYRHAZI_HOME\cli\main.py" info --project $ProjectPath
+    node "$env:SAYRHAZI_HOME\dist\cli\main.js" info --project $ProjectPath
 }
 
 function remove {
@@ -59,14 +58,14 @@ function remove {
         elseif ($path -eq ".") { $path = $a }
         else { Write-Host "Usage: remove sayrhazi [chemin] [--yes]" -ForegroundColor Yellow; return }
     }
-    python "$env:SAYRHAZI_HOME\cli\main.py" remove --project $path
+    node "$env:SAYRHAZI_HOME\dist\cli\main.js" remove --project $path
     if ($LASTEXITCODE -eq 3) { return }
     if ($LASTEXITCODE -ne 0) { return }
     if (-not $yes) {
         $ans = Read-Host "Supprimer vraiment ces fichiers ? (tapez yes)"
         if ($ans -ne "yes") { Write-Host "Annule, rien n'a ete supprime."; return }
     }
-    python "$env:SAYRHAZI_HOME\cli\main.py" remove --project $path --yes
+    node "$env:SAYRHAZI_HOME\dist\cli\main.js" remove --project $path --yes
 }
 
 function Sayrhazi {
@@ -75,7 +74,7 @@ function Sayrhazi {
     # cours, il est canonique pour toutes les commandes. Sans SAYRHAZI_HOME,
     # repli sur le shim npm installe.
     if ($env:SAYRHAZI_HOME) {
-        python "$env:SAYRHAZI_HOME\cli\main.py" @Args
+        node "$env:SAYRHAZI_HOME\dist\cli\main.js" @Args
         return
     }
     $npmDir = if ($env:APPDATA) { Join-Path $env:APPDATA "npm" } else { Join-Path $HOME "AppData\Roaming\npm" }

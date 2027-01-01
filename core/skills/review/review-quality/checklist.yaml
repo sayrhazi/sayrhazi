@@ -12,6 +12,6 @@ items:
     verifier: [reviewer]
     required: true
   - id: destinataire-corrections
-    label: Corrections attribuees au proprietaire (frontend Ali, backend Bamse, contrat Lawibrahim).
+    label: Corrections attribuees au proprietaire (frontend Ali, backend Bamse, contrat Nasuya).
     verifier: [reviewer]
     required: false

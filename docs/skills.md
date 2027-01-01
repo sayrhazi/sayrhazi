@@ -127,7 +127,7 @@ obligatoire), affichage `tunda`, validation `checker`.
 
 Catalogue livré :
 
-- `planning` (Lawibrahim) : `plan-contract`, `intake-spec`, `exchange-contract` ;
+- `planning` (Nasuya) : `plan-contract`, `intake-spec`, `exchange-contract` ;
 - `design` (Ali) : `design-foundations`, `dashboard-ui`, `landing-ui`,
   `docs-portal-ui`, `playground-ui` ;
 - `backend` (Bamse) : `backend-patterns`, `api-design`, `data-modeling` ;
@@ -148,5 +148,5 @@ skills:
 1. Creer `core/skills/<domaine>/<id>/{skill.yaml,instructions.md}`.
 2. Respecter `core/skills/README.md` : pas de nom de projet en dur, pas de
    permission, pas de secret, budget de lignes declare.
-3. Valider : `python engine/checker.py <projet>` et `python tests/test_core.py`.
+3. Valider : `yarn build && node dist/cli/main.js check <projet>` et `yarn test`.
 4. Mettre a jour `CHANGELOG.md`.

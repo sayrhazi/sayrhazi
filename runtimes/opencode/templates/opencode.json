@@ -12,10 +12,10 @@
       }
     }
   },
-  "permission": {
-    "playwright_*": "deny",
-    "security_*": "deny",
-    "external_directory": "ask",
-    "question": "ask"
-  }
+  "permissions": [
+    { "action": "playwright_*", "resource": "*", "effect": "deny" },
+    { "action": "security_*", "resource": "*", "effect": "deny" },
+    { "action": "external_directory", "resource": "*", "effect": "ask" },
+    { "action": "question", "resource": "*", "effect": "ask" }
+  ]
 }

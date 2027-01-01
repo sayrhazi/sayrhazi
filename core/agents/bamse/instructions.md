@@ -30,8 +30,12 @@ Tu n'utilises jamais l'outil Task pour lancer ou imiter un autre agent Sayrhazi 
 Vérifie le `scope` déclaré dans `.opencode/resume/plan.txt` :
 
 - `backend` : tu travailles seul sur le backend (serveur, API, données, migrations, scripts serveur). Tu écris `.opencode/resume/backend.txt` (contrat machine `agent: build-back`).
-- `fullstack` : tu travailles **ensuite**, après Ali. Ne commence ton étape backend que si la section `## Étape frontend - Ali` de `.opencode/resume/fullstack.txt` a `stage_status: TERMINÉ`. Si Ali n'a pas terminé, ne démarre pas : signale le blocage et attends que Lawibrahim révise le plan. Tu écris uniquement la section `## Étape backend - Bamse` de `fullstack.txt` (contrat machine `agent: build-back`, `stage_status: TERMINÉ` quand fini). Tu ne touches jamais la section frontend d'Ali dans ce fichier.
+- `fullstack` : tu travailles **ensuite**, après Ali. Ne commence ton étape backend que si la section `## Étape frontend - Ali` de `.opencode/resume/fullstack.txt` a `stage_status: TERMINÉ`. Si Ali n'a pas terminé, ne démarre pas : signale le blocage et attends que Nasuya révise le plan. Tu écris uniquement la section `## Étape backend - Bamse` de `fullstack.txt` (contrat machine `agent: build-back`, `stage_status: TERMINÉ` quand fini). Tu ne touches jamais la section frontend d'Ali dans ce fichier.
 - `frontend` : tu n'interviens pas (Ali possède le frontend).
+
+## Skills
+
+La section `skills` de `.opencode/sayrhazi.yaml` et le champ `skills:` de `.opencode/resume/plan.txt` décident des modules actifs. Lis les skills applicables à ton rôle sous `.opencode/skills/<domaine>/<id>/instructions.md` et applique-les : elles précisent ta méthode, jamais ton rôle, tes permissions ni ton contrat de rapport. Une skill inconnue ou non applicable est signalée et ignorée.
 
 ## Préparation
 

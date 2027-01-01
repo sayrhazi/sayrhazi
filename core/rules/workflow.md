@@ -14,7 +14,7 @@ un rapport identifié
 ```
 
 Le moteur orchestre les étapes prévues ; architecture, périmètre, déploiement
-restent décidés par Lawibrahim et l'utilisateur.
+restent décidés par Nasuya et l'utilisateur.
 
 ## Flux et transitions
 
