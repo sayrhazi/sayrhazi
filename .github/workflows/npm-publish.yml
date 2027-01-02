@@ -23,7 +23,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
 
       - name: Activer Yarn (corepack)
@@ -31,13 +30,18 @@ jobs:
 
       - name: Install dependencies
         run: yarn install --frozen-lockfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Build
         run: yarn build
 
+      # .npmrc créé explicitement pour la seule publication : sans
+      # registry-url sur setup-node, Yarn n'évalue aucun placeholder
+      # ${NODE_AUTH_TOKEN} pendant install/build. Le secret transite par
+      # l'environnement, jamais en clair dans le script.
+      - name: Configure npm authentication
+        run: printf '//registry.npmjs.org/:_authToken=%s\n' "${NPM_TOKEN}" > .npmrc
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
       - name: Publish to npm
         run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
