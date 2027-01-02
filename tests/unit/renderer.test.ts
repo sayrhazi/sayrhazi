@@ -21,8 +21,8 @@ test("parité v2 : les six fiches générées sont inchangées", () => {
     const expected = readFileSync(
       join(root, "runtimes", "opencode", "agents", `${name}.md`),
       "utf-8",
-    );
-    assert.equal(renderAgent(trio), expected, name);
+    ).replace(/\r\n/g, "\n");
+    assert.equal(renderAgent(trio).replace(/\r\n/g, "\n"), expected, name);
   }
 });
 

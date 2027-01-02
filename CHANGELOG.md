@@ -1,5 +1,7 @@
 ## Unreleased
 
+- CI : publication npm réparée (variable du token exposée à l'installation Yarn comme à la publication), CodeQL limité aux langages présents (`actions`, `javascript-typescript` — plus d'analyse Python sans code Python), et deux tests durcis pour les runners Ubuntu/Windows (séparateur PATH simulé, fins de ligne CRLF tolérées dans la parité du renderer).
+
 ## 1.0.0 - 2026-12-31
 
 - Migration OpenCode v2 et passage TypeScript : Sayrhazi ne prend en charge qu'OpenCode v2 (dernière `2.x.x`, référence capturée 2.7.0). Le noyau est réécrit en TypeScript compilé par `tsc` vers `dist/` et exécuté par Node >= 24 (plus de Python dans le produit livré) ; Yarn Classic fait foi (`yarn.lock`). Le client passe par `@opencode/client` (auth Basic `opencode:<mot de passe>`, `location.directory` explicite), le flux SSE unique `GET /api/event` est adapté vers les kinds internes du dashboard (`sse-adapter.ts`, fin de tour `session.execution.succeeded`), la base v2 (`session_v2`/`session_message`/`session_part`) est lue en lecture seule via `node:sqlite`, et les permissions `opencode.json` passent au tableau natif `permissions[]` (conversion automatique de l'ancien objet `permission` par `sayrhazi update`). Le revert suit la voie « staged » v2 seule (`stage`/`clear`/`commit`). Les installeurs PowerShell et shell sont autonomes sans Python (`.gitignore` et synchronisation des fiches `~/.opencode/agent` en natif). Plan et historique : `docs/opencode-v2-migration-plan.md`.
