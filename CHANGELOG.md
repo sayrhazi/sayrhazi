@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Allègement de l'installation globale : `chart.js`, `marked`, `dompurify` et `highlight.js` passent en devDependencies (les vendors sont déjà livrés en copie statique) et `js-yaml` est retiré (inutilisé) — seule `@opencode/client` reste requise à l'exécution.
 - CI : publication npm réparée (variable du token exposée à l'installation Yarn comme à la publication), CodeQL limité aux langages présents (`actions`, `javascript-typescript` — plus d'analyse Python sans code Python), et deux tests durcis pour les runners Ubuntu/Windows (séparateur PATH simulé, fins de ligne CRLF tolérées dans la parité du renderer).
 
 ## 1.0.0 - 2026-12-31
