@@ -1573,7 +1573,28 @@ async function finalizeLiveConversationOnce(sessionId) {
           '</div>';
         wireAgentBlock(div);
         block.replaceWith(div);
-        if (m.series_end) foundSeriesEnd = true;
+        if (m.series_end) {
+          foundSeriesEnd = true;
+          // Tour interrompu : réappliquer « · Interrompu » après chaque
+          // reconstruction (un rebuild ultérieur ne doit pas l'effacer).
+          try {
+            const stamp = parseInt(sessionStorage.getItem("sayrhazi.abortedAt." + sessionId) || "0", 10);
+            const completedMs = Number(m.completed || 0);
+            if (stamp && (!completedMs || completedMs <= stamp + 120000)) {
+              const footEl = div.querySelector(".agent-block-foot");
+              if (footEl) {
+                if (String(footEl.textContent || "").indexOf("Interrompu") < 0) {
+                  footEl.textContent = String(footEl.textContent || "") + " · Interrompu";
+                }
+              } else {
+                const w = document.createElement("div");
+                w.className = "agent-block-foot";
+                w.textContent = "Interrompu";
+                div.appendChild(w);
+              }
+            }
+          } catch (e) { /* ignore */ }
+        }
         return;
       }
       if (!m.series_end) return;
